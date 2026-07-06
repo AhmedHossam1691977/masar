@@ -1,5 +1,7 @@
+import { Op } from "sequelize";
 import { Branch, BranchUser, Organization, Role, User } from "../../../database/models/index.js";
 import { BRANCH_USER_RELATION_TYPES } from "../../../database/models/BranchUser.js";
+import { notifyUser } from "../../services/notification.service.js";
 import { logActivity } from "../../services/audit.service.js";
 import { AppError } from "../../utils/appError.js";
 import { ApiFeatures } from "../../utils/apiFeatures.js";
@@ -89,6 +91,20 @@ export const allBranches = async (req, res, next) => {
       .filter()
       .sort()
       .pagination();
+
+    const roleName = String(req.user?.roleDetails?.name || "").toLowerCase();
+    if (roleName === "supervisor") {
+      const supervisor = await User.findByPk(req.user.id, {
+        include: [{ model: Branch, as: "supervisedBranches" }]
+      });
+      const branchIds = supervisor.supervisedBranches?.map(b => b.id) || [];
+      if (supervisor.branchId) {
+        branchIds.push(supervisor.branchId);
+      }
+      apiFeatures.queryOptions.where.id = {
+        [Op.in]: branchIds
+      };
+    }
 
     const { count, rows: branches } = await Branch.findAndCountAll({
       ...apiFeatures.getOptions(),
@@ -224,6 +240,13 @@ export const assignBranchSupervisor = async (req, res, next) => {
       },
     });
 
+    await notifyUser(supervisor.id, {
+      title: "تعيين بالفرع / Branch Assigned",
+      body: `لقد تم تعيينك كمشرف لفرع: ${branch.name} | You have been assigned as supervisor for branch: ${branch.name}`,
+      type: "branch_updated",
+      payload: { branchId: branch.id, branchName: branch.name }
+    }, { io: req.app.get("io") });
+
     return res.status(200).json({
       meta: { status: 200, success: true },
       message: "Supervisor assigned to branch successfully",
@@ -345,6 +368,13 @@ export const addBranchMember = async (req, res, next) => {
         user,
       },
     });
+
+    await notifyUser(user.id, {
+      title: "تغيير الفرع / Branch Update",
+      body: `لقد تم نقلك لفرع: ${branch.name} | You have been transferred to branch: ${branch.name}`,
+      type: "branch_updated",
+      payload: { branchId: branch.id, branchName: branch.name }
+    }, { io: req.app.get("io") });
 
     return res.status(200).json({
       meta: { status: 200, success: true },

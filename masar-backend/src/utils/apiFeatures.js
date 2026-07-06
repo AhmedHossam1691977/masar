@@ -286,8 +286,9 @@ export class ApiFeatures {
       ...this.queryOptions.where,
       [Op.or]: this.searchFields.map((field) => {
         const columnName = this.getColumnName(field);
+        const colPath = this.model ? `${this.model.name}.${columnName}` : columnName;
 
-        return Sequelize.where(Sequelize.cast(Sequelize.col(columnName), "CHAR"), {
+        return Sequelize.where(Sequelize.cast(Sequelize.col(colPath), "CHAR"), {
           [Op.like]: `%${keyword}%`,
         });
       }),

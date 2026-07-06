@@ -2,6 +2,7 @@ import { Op } from "sequelize";
 import {
   Asset,
   Branch,
+  DelegateLocation,
   FuelLog,
   Role,
   Task,
@@ -10,8 +11,9 @@ import {
 } from "../../../database/models/index.js";
 
 const countByField = async (model, field, options = {}) => {
+  const columnName = model.rawAttributes[field]?.field || field;
   const rows = await model.findAll({
-    attributes: [field, [model.sequelize.fn("COUNT", model.sequelize.col(field)), "count"]],
+    attributes: [field, [model.sequelize.fn("COUNT", model.sequelize.col(columnName)), "count"]],
     group: [field],
     raw: true,
     ...options,
@@ -41,6 +43,9 @@ export const dashboardSummary = async (req, res, next) => {
       vehiclesByStatus,
       totalAssets,
       assetsByStatus,
+      totalFuelLogs,
+      fuelLogsByApprovalStatus,
+      todayTrackingCount,
       latestTasks,
       latestFuelLogs,
     ] = await Promise.all([
@@ -61,6 +66,15 @@ export const dashboardSummary = async (req, res, next) => {
       countByField(Vehicle, "status"),
       Asset.count(),
       countByField(Asset, "status"),
+      FuelLog.count(),
+      countByField(FuelLog, "approvalStatus"),
+      DelegateLocation.count({
+        where: {
+          recordedAt: {
+            [Op.gte]: new Date(new Date().setHours(0, 0, 0, 0)),
+          },
+        },
+      }),
       Task.findAll({
         limit: latestActivityLimit,
         order: [["createdAt", "DESC"]],
@@ -120,6 +134,13 @@ export const dashboardSummary = async (req, res, next) => {
         assets: {
           total: totalAssets,
           byStatus: assetsByStatus,
+        },
+        fuelLogs: {
+          total: totalFuelLogs,
+          byApprovalStatus: fuelLogsByApprovalStatus,
+        },
+        tracking: {
+          today: todayTrackingCount,
         },
         latestActivity: {
           tasks: latestTasks,

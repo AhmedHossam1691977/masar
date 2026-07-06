@@ -2,12 +2,20 @@ import { Op } from "sequelize";
 import { Branch, DelegateLocation, Role, SupervisorDelegate, User } from "../../database/models/index.js";
 
 const delegateAttributes = ["id", "name", "email", "phone", "profileImage", "branchId"];
-const trackingRoleSlugs = new Set(["rep", "delegate"]);
-const trackingAdminRoleSlugs = new Set(["super_admin", "admin"]);
+const trackingRoleSlugs = new Set(["representative"]);
+const trackingAdminRoleSlugs = new Set(["superadmin", "admin"]);
+const onlineWindowMs = 2 * 60 * 1000;
+const maxHistoryLimit = 20000;
 
 const getRoleSlug = (user) => String(user?.roleDetails?.slug || user?.roleDetails?.name || "").toLowerCase();
 
 const toNullableNumber = (value) => (value === null || value === undefined ? null : Number(value));
+
+export const isDelegateLocationOnline = (location, now = new Date()) => {
+  const recordedAt = location?.recordedAt ? new Date(location.recordedAt) : null;
+
+  return Boolean(recordedAt && now.getTime() - recordedAt.getTime() <= onlineWindowMs);
+};
 
 const serializeLocation = (location) => {
   const rawLocation = location?.toJSON ? location.toJSON() : location;
@@ -21,6 +29,7 @@ const serializeLocation = (location) => {
     speed: toNullableNumber(rawLocation.speed),
     batteryLevel: rawLocation.batteryLevel ?? null,
     recordedAt: rawLocation.recordedAt,
+    isOnline: isDelegateLocationOnline(rawLocation),
     createdAt: rawLocation.createdAt,
     updatedAt: rawLocation.updatedAt,
   };
@@ -79,8 +88,79 @@ export const getLatestDelegateLocation = (delegateId) =>
     include: [{ model: User, as: "delegate", required: false, attributes: delegateAttributes }],
   });
 
+const getHistoryLimit = (filters = {}) => {
+  if (filters.limit) {
+    return Math.min(Number(filters.limit) || 100, maxHistoryLimit);
+  }
+
+  return filters.from || filters.to ? maxHistoryLimit : 100;
+};
+
+const coordinateDistanceMeters = (first, second) => {
+  const latScale = 111320;
+  const averageLat = ((Number(first.latitude) + Number(second.latitude)) / 2) * (Math.PI / 180);
+  const lngScale = Math.cos(averageLat) * latScale;
+  const latDelta = (Number(first.latitude) - Number(second.latitude)) * latScale;
+  const lngDelta = (Number(first.longitude) - Number(second.longitude)) * lngScale;
+
+  return Math.sqrt(latDelta * latDelta + lngDelta * lngDelta);
+};
+
+const pointToSegmentDistanceMeters = (point, start, end) => {
+  const latScale = 111320;
+  const averageLat = ((Number(start.latitude) + Number(end.latitude)) / 2) * (Math.PI / 180);
+  const lngScale = Math.cos(averageLat) * latScale;
+  const pointX = Number(point.longitude) * lngScale;
+  const pointY = Number(point.latitude) * latScale;
+  const startX = Number(start.longitude) * lngScale;
+  const startY = Number(start.latitude) * latScale;
+  const endX = Number(end.longitude) * lngScale;
+  const endY = Number(end.latitude) * latScale;
+  const segmentLengthSquared = (endX - startX) ** 2 + (endY - startY) ** 2;
+
+  if (segmentLengthSquared === 0) {
+    return coordinateDistanceMeters(point, start);
+  }
+
+  const ratio = Math.max(0, Math.min(1, ((pointX - startX) * (endX - startX) + (pointY - startY) * (endY - startY)) / segmentLengthSquared));
+  const projectedX = startX + ratio * (endX - startX);
+  const projectedY = startY + ratio * (endY - startY);
+
+  return Math.sqrt((pointX - projectedX) ** 2 + (pointY - projectedY) ** 2);
+};
+
+const simplifyLocations = (locations, toleranceMeters) => {
+  if (!toleranceMeters || locations.length <= 2) {
+    return locations;
+  }
+
+  let farthestIndex = 0;
+  let farthestDistance = 0;
+  const first = locations[0];
+  const last = locations.at(-1);
+
+  for (let index = 1; index < locations.length - 1; index += 1) {
+    const distance = pointToSegmentDistanceMeters(locations[index], first, last);
+
+    if (distance > farthestDistance) {
+      farthestDistance = distance;
+      farthestIndex = index;
+    }
+  }
+
+  if (farthestDistance <= toleranceMeters) {
+    return [first, last];
+  }
+
+  const left = simplifyLocations(locations.slice(0, farthestIndex + 1), toleranceMeters);
+  const right = simplifyLocations(locations.slice(farthestIndex), toleranceMeters);
+
+  return [...left.slice(0, -1), ...right];
+};
+
 export const getDelegateLocationHistory = (delegateId, filters = {}) => {
-  const limit = Math.min(Number(filters.limit) || 100, 1000);
+  const limit = getHistoryLimit(filters);
+  const orderDirection = String(filters.order || filters.sort || "").toLowerCase() === "asc" ? "ASC" : "DESC";
   const where = { delegateId };
 
   if (filters.from || filters.to) {
@@ -98,9 +178,9 @@ export const getDelegateLocationHistory = (delegateId, filters = {}) => {
   return DelegateLocation.findAll({
     where,
     limit,
-    order: [["recordedAt", "DESC"]],
+    order: [["recordedAt", orderDirection]],
     include: [{ model: User, as: "delegate", required: false, attributes: delegateAttributes }],
-  });
+  }).then((locations) => simplifyLocations(locations, Number(filters.simplifyTolerance) || 0));
 };
 
 export const getTrackingScopeForUser = async (userId) => {

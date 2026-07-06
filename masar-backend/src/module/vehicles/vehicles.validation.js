@@ -94,3 +94,21 @@ export const vehicleHandoverSchema = {
     hasIssue: Joi.boolean().required(),
   }),
 };
+
+export const acceptHandoverSchema = {
+  params: Joi.object({
+    handoverId: Joi.number().integer().positive().required(),
+  }),
+  body: Joi.object({
+    receiverNotes: Joi.string().trim().allow(null, ""),
+  }),
+};
+
+export const rejectHandoverSchema = {
+  params: Joi.object({
+    handoverId: Joi.number().integer().positive().required(),
+  }),
+  body: Joi.object({
+    receiverNotes: Joi.string().trim().allow(null, ""),
+  }),
+};

@@ -1,5 +1,5 @@
 import { Op } from "sequelize";
-import { Branch, Custody, User, Vehicle, VehicleAssignment, VehicleCheck, VehicleHandover, VehicleStatusLog } from "../../../database/models/index.js";
+import { Branch, Custody, Role, User, Vehicle, VehicleAssignment, VehicleCheck, VehicleHandover, VehicleStatusLog } from "../../../database/models/index.js";
 import { sequelize } from "../../../database/config/database.js";
 import { logActivity } from "../../services/audit.service.js";
 import { notifyUser } from "../../services/notification.service.js";
@@ -7,6 +7,7 @@ import { AppError } from "../../utils/appError.js";
 import { ApiFeatures } from "../../utils/apiFeatures.js";
 
 const normalizeNullableText = (value) => (value === "" ? null : value);
+const normalizeUploadPath = (filePath) => filePath.replaceAll("\\", "/");
 
 const vehicleInclude = [{ model: Branch, as: "branch", required: false }];
 
@@ -149,12 +150,41 @@ export const allVehicles = async (req, res, next) => {
       .sort()
       .pagination();
 
+    const roleName = String(req.user?.roleDetails?.name || "").toLowerCase();
+    if (roleName === "supervisor") {
+      const supervisor = await User.findByPk(req.user.id, {
+        include: [{ model: Branch, as: "supervisedBranches" }]
+      });
+      const branchIds = supervisor.supervisedBranches?.map(b => b.id) || [];
+      if (supervisor.branchId) {
+        branchIds.push(supervisor.branchId);
+      }
+      apiFeatures.queryOptions.where.branchId = {
+        [Op.in]: branchIds
+      };
+    }
+
     const options = {
       ...apiFeatures.getOptions(),
       include: vehicleInclude,
     };
 
     const { count, rows: vehicles } = await Vehicle.findAndCountAll(options);
+
+    const vehiclesWithCustodian = await Promise.all(
+      vehicles.map(async (v) => {
+        const vehicleJson = v.toJSON();
+        const holder = await getCurrentVehicleHolder(v.id);
+        let custodian = null;
+        if (holder?.holderId) {
+          custodian = await User.findByPk(holder.holderId, {
+            attributes: ["id", "name", "email", "phone", "profileImage"],
+          });
+        }
+        vehicleJson.currentCustodian = custodian;
+        return vehicleJson;
+      })
+    );
 
     return res.status(200).json({
       meta: {
@@ -163,8 +193,8 @@ export const allVehicles = async (req, res, next) => {
         ...apiFeatures.getPaginationMeta(count),
       },
       data: {
-        length: vehicles.length,
-        vehicles,
+        length: vehiclesWithCustodian.length,
+        vehicles: vehiclesWithCustodian,
       },
     });
   } catch (error) {
@@ -392,63 +422,69 @@ export const handoverVehicle = async (req, res, next) => {
       return next(new AppError("Vehicle not found", 404));
     }
 
+    const roleName = String(req.user?.roleDetails?.name || req.user?.role || "").toLowerCase();
+    
+    // If the user is a supervisor, check if the vehicle belongs to one of their supervised branches
+    if (roleName === "supervisor") {
+      const supervisor = await User.findByPk(req.user.id, {
+        include: [{ model: Branch, as: "supervisedBranches" }],
+        transaction
+      });
+      const branchIds = supervisor.supervisedBranches?.map(b => b.id) || [];
+      if (supervisor.branchId) {
+        branchIds.push(supervisor.branchId);
+      }
+      if (!vehicle.branchId || !branchIds.includes(vehicle.branchId)) {
+        await transaction.rollback();
+        return next(new AppError("Forbidden: This vehicle does not belong to your supervised branches", 403));
+      }
+    }
+
     const openHolder = await getCurrentVehicleHolder(vehicle.id, transaction);
+    const isSupervisorOrAdmin = roleName === "supervisor" || roleName === "admin" || roleName === "administrator";
+    
+    if (!isSupervisorOrAdmin) {
+      if (!openHolder || openHolder.holderId !== req.user.id) {
+        await transaction.rollback();
+        return next(new AppError("You do not currently hold this vehicle to hand it over", 403));
+      }
+    }
+
     const handedOverById = openHolder?.handedOverById || req.user?.id || null;
-    const oldValue = {
-      vehicle: vehicle.toJSON(),
-      holder: openHolder?.row?.toJSON?.() || null,
-    };
 
     if (!handedOverById) {
       await transaction.rollback();
       return next(new AppError("Could not determine who handed over the vehicle", 400));
     }
 
-    if (openHolder?.source === "custody") {
-      await openHolder.row.update(
-        {
-          returnedAt: new Date(),
-          conditionOnReturn: normalizeNullableText(req.body.receiverNotes),
-        },
-        { transaction }
-      );
+    // Verify target user exists and is a representative/delegate
+    const toUser = await User.findByPk(req.body.toUserId, {
+      include: [{ model: Role, as: "roleDetails", required: false }],
+      transaction
+    });
+    if (!toUser) {
+      await transaction.rollback();
+      return next(new AppError("Receiver user not found", 404));
+    }
+    const toUserRole = String(toUser.roleDetails?.slug || toUser.roleDetails?.name || toUser.role || "").toLowerCase();
+    if (toUserRole !== "representative" && toUserRole !== "delegate" && toUserRole !== "rep") {
+      await transaction.rollback();
+      return next(new AppError("Vehicles can only be handed over to representatives/delegates", 400));
     }
 
-    const custody = await Custody.create(
-      {
-        custodianId: req.body.toUserId,
-        itemType: "vehicle",
-        itemId: vehicle.id,
-        assignedBy: handedOverById,
-        assignedAt: new Date(),
-        handoverOdometer: req.body.odometerReading,
-        handoverFuelLevel: req.body.fuelLevel,
-        receiverNotes: normalizeNullableText(req.body.receiverNotes),
-        hasReceiverIssue: req.body.hasIssue,
-        notes: normalizeNullableText(req.body.receiverNotes),
-      },
-      { transaction }
-    );
-
+    // Create a PENDING handover record
     const handover = await VehicleHandover.create(
       {
         vehicleId: vehicle.id,
-        custodyId: custody.id,
+        custodyId: null, // set to null until approved
         handedOverById,
         custodianId: req.body.toUserId,
         handedOverAt: new Date(),
         odometerReading: req.body.odometerReading,
         fuelLevel: req.body.fuelLevel,
         receiverNotes: normalizeNullableText(req.body.receiverNotes),
-        hasIssue: req.body.hasIssue,
-      },
-      { transaction }
-    );
-
-    await vehicle.update(
-      {
-        status: "assigned",
-        currentOdometer: req.body.odometerReading,
+        hasIssue: req.body.hasIssue ?? false,
+        status: "pending",
       },
       { transaction }
     );
@@ -456,7 +492,166 @@ export const handoverVehicle = async (req, res, next) => {
     await logActivity(
       req,
       {
-        action: "handover",
+        action: "handover_initiated",
+        module: "vehicles",
+        targetType: "vehicle",
+        targetId: vehicle.id,
+        newValue: handover,
+      },
+      { transaction }
+    );
+
+    await transaction.commit();
+
+    // Notify the receiving user
+    await notifyUser(
+      req.body.toUserId,
+      {
+        title: "Vehicle handover requested",
+        body: `Vehicle ${vehicle.plateNumber} has been handed over to you. Please accept and inspect.`,
+        type: "vehicle_handover_requested",
+        payload: {
+          vehicleId: vehicle.id,
+          handoverId: handover.id,
+        },
+      },
+      { io: req.app.get("io") }
+    );
+
+    const createdHandover = await VehicleHandover.findByPk(handover.id, {
+      include: [
+        { model: User, as: "handedOverBy", required: false, attributes: ["id", "name", "email", "phone", "profileImage"] },
+        { model: User, as: "custodian", required: false, attributes: ["id", "name", "email", "phone", "profileImage"] },
+      ],
+    });
+
+    return res.status(201).json({
+      meta: { status: 201, success: true },
+      message: "Vehicle handover initiated successfully and is pending receiver acceptance",
+      data: { handover: createdHandover },
+    });
+  } catch (error) {
+    await transaction.rollback();
+    return next(error);
+  }
+};
+
+export const listPendingHandovers = async (req, res, next) => {
+  try {
+    const handovers = await VehicleHandover.findAll({
+      where: {
+        custodianId: req.user.id,
+        status: "pending",
+      },
+      include: [
+        { model: Vehicle, as: "vehicle", include: vehicleInclude },
+        { model: User, as: "handedOverBy", attributes: ["id", "name", "email", "phone", "profileImage"] },
+      ],
+      order: [["handedOverAt", "DESC"]],
+    });
+
+    return res.status(200).json({
+      meta: { status: 200, success: true },
+      data: { handovers },
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const acceptHandover = async (req, res, next) => {
+  const transaction = await sequelize.transaction();
+
+  try {
+    const handoverId = Number(req.params.handoverId);
+    const handover = await VehicleHandover.findByPk(handoverId, { transaction });
+
+    if (!handover) {
+      await transaction.rollback();
+      return next(new AppError("Handover request not found", 404));
+    }
+
+    if (handover.status !== "pending") {
+      await transaction.rollback();
+      return next(new AppError(`Handover is already ${handover.status}`, 400));
+    }
+
+    if (handover.custodianId !== req.user.id) {
+      await transaction.rollback();
+      return next(new AppError("You are not authorized to accept this handover", 403));
+    }
+
+    const vehicle = await Vehicle.findByPk(handover.vehicleId, { transaction });
+    if (!vehicle) {
+      await transaction.rollback();
+      return next(new AppError("Vehicle not found", 404));
+    }
+
+    // Determine old custody record
+    const openHolder = await getCurrentVehicleHolder(vehicle.id, transaction);
+    const oldValue = {
+      vehicle: vehicle.toJSON(),
+      holder: openHolder?.row?.toJSON?.() || null,
+    };
+
+    // Close previous custody (if any)
+    if (openHolder?.source === "custody") {
+      await openHolder.row.update(
+        {
+          returnedAt: new Date(),
+          conditionOnReturn: normalizeNullableText(req.body.receiverNotes) || handover.receiverNotes,
+        },
+        { transaction }
+      );
+    }
+
+    // Save image path if uploaded
+    let handoverImagePath = null;
+    if (req.file) {
+      handoverImagePath = normalizeUploadPath(req.file.path);
+    }
+
+    // Create new active Custody record
+    const custody = await Custody.create(
+      {
+        custodianId: handover.custodianId,
+        itemType: "vehicle",
+        itemId: vehicle.id,
+        assignedBy: handover.handedOverById,
+        assignedAt: new Date(),
+        handoverOdometer: handover.odometerReading,
+        handoverFuelLevel: handover.fuelLevel,
+        receiverNotes: normalizeNullableText(req.body.receiverNotes) || handover.receiverNotes,
+        hasReceiverIssue: handover.hasIssue,
+        notes: normalizeNullableText(req.body.receiverNotes) || handover.receiverNotes,
+      },
+      { transaction }
+    );
+
+    // Update handover status to approved and associate custodyId and handoverImage
+    await handover.update(
+      {
+        status: "approved",
+        custodyId: custody.id,
+        handoverImage: handoverImagePath,
+        receiverNotes: normalizeNullableText(req.body.receiverNotes) || handover.receiverNotes,
+      },
+      { transaction }
+    );
+
+    // Update vehicle holder status and current odometer
+    await vehicle.update(
+      {
+        status: "assigned",
+        currentOdometer: handover.odometerReading,
+      },
+      { transaction }
+    );
+
+    await logActivity(
+      req,
+      {
+        action: "handover_approved",
         module: "vehicles",
         targetType: "vehicle",
         targetId: vehicle.id,
@@ -472,9 +667,24 @@ export const handoverVehicle = async (req, res, next) => {
 
     await transaction.commit();
 
-    if (req.body.hasIssue) {
-      const supervisorIds = await getBranchSupervisorIds(vehicle.branchId);
+    // Notify the initiator of the handover
+    await notifyUser(
+      handover.handedOverById,
+      {
+        title: "Vehicle handover accepted",
+        body: `Your vehicle handover request for ${vehicle.plateNumber} has been accepted.`,
+        type: "vehicle_handover_accepted",
+        payload: {
+          vehicleId: vehicle.id,
+          handoverId: handover.id,
+        },
+      },
+      { io: req.app.get("io") }
+    );
 
+    // Notify branch supervisors if there was an issue reported
+    if (handover.hasIssue) {
+      const supervisorIds = await getBranchSupervisorIds(vehicle.branchId);
       await Promise.all(
         supervisorIds.map((supervisorId) =>
           notifyUser(
@@ -487,8 +697,8 @@ export const handoverVehicle = async (req, res, next) => {
                 vehicleId: vehicle.id,
                 handoverId: handover.id,
                 custodyId: custody.id,
-                custodianId: req.body.toUserId,
-                notes: normalizeNullableText(req.body.receiverNotes),
+                custodianId: handover.custodianId,
+                notes: handover.receiverNotes,
               },
             },
             { io: req.app.get("io") }
@@ -497,18 +707,96 @@ export const handoverVehicle = async (req, res, next) => {
       );
     }
 
-    const createdHandover = await VehicleHandover.findByPk(handover.id, {
+    const completedHandover = await VehicleHandover.findByPk(handover.id, {
       include: [
-        { model: User, as: "handedOverBy", required: false, attributes: ["id", "name", "email", "phone", "profileImage"] },
-        { model: User, as: "custodian", required: false, attributes: ["id", "name", "email", "phone", "profileImage"] },
-        { model: Custody, as: "custody", required: false },
+        { model: User, as: "handedOverBy", attributes: ["id", "name", "email", "phone", "profileImage"] },
+        { model: User, as: "custodian", attributes: ["id", "name", "email", "phone", "profileImage"] },
+        { model: Custody, as: "custody" },
       ],
     });
 
-    return res.status(201).json({
-      meta: { status: 201, success: true },
-      message: "Vehicle handover completed successfully",
-      data: { handover: createdHandover },
+    return res.status(200).json({
+      meta: { status: 200, success: true },
+      message: "Vehicle handover accepted and custody transferred successfully",
+      data: { handover: completedHandover },
+    });
+  } catch (error) {
+    await transaction.rollback();
+    return next(error);
+  }
+};
+
+export const rejectHandover = async (req, res, next) => {
+  const transaction = await sequelize.transaction();
+
+  try {
+    const handoverId = Number(req.params.handoverId);
+    const handover = await VehicleHandover.findByPk(handoverId, { transaction });
+
+    if (!handover) {
+      await transaction.rollback();
+      return next(new AppError("Handover request not found", 404));
+    }
+
+    if (handover.status !== "pending") {
+      await transaction.rollback();
+      return next(new AppError(`Handover is already ${handover.status}`, 400));
+    }
+
+    if (handover.custodianId !== req.user.id) {
+      await transaction.rollback();
+      return next(new AppError("You are not authorized to reject this handover", 403));
+    }
+
+    const vehicle = await Vehicle.findByPk(handover.vehicleId, { transaction });
+    if (!vehicle) {
+      await transaction.rollback();
+      return next(new AppError("Vehicle not found", 404));
+    }
+
+    // Update status to rejected
+    await handover.update(
+      {
+        status: "rejected",
+        receiverNotes: normalizeNullableText(req.body.receiverNotes) || "Rejected by receiver",
+      },
+      { transaction }
+    );
+
+    await logActivity(
+      req,
+      {
+        action: "handover_rejected",
+        module: "vehicles",
+        targetType: "vehicle",
+        targetId: vehicle.id,
+        newValue: handover,
+      },
+      { transaction }
+    );
+
+    await transaction.commit();
+
+    // Notify the initiator of the handover rejection
+    await notifyUser(
+      handover.handedOverById,
+      {
+        title: "Vehicle handover rejected",
+        body: `Your vehicle handover request for ${vehicle.plateNumber} was rejected.`,
+        type: "vehicle_handover_rejected",
+        payload: {
+          vehicleId: vehicle.id,
+          handoverId: handover.id,
+          notes: req.body.receiverNotes,
+        },
+      },
+      { io: req.app.get("io") }
+    );
+
+    return res.status(200).json({
+      meta: { status: 200, success: true },
+      message: "Vehicle handover request rejected successfully",
+      data: { handover },
     });
   } catch (error) {
     await transaction.rollback();
@@ -681,6 +969,47 @@ export const listVehicleStatusLogs = async (req, res, next) => {
         length: statusLogs.length,
         statusLogs,
       },
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const getMyVehicle = async (req, res, next) => {
+  try {
+    const custody = await Custody.findOne({
+      where: {
+        custodianId: req.user.id,
+        itemType: "vehicle",
+        returnedAt: null,
+      },
+      order: [["assignedAt", "DESC"]],
+    });
+
+    if (!custody) {
+      return res.status(200).json({
+        meta: { status: 200, success: true },
+        data: { vehicle: null }
+      });
+    }
+
+    const vehicle = await Vehicle.findByPk(custody.itemId, {
+      include: [{ model: Branch, as: "branch", required: false }]
+    });
+
+    if (!vehicle) {
+      return res.status(200).json({
+        meta: { status: 200, success: true },
+        data: { vehicle: null }
+      });
+    }
+
+    const vehicleJson = vehicle.toJSON();
+    vehicleJson.currentCustodian = req.user;
+
+    return res.status(200).json({
+      meta: { status: 200, success: true },
+      data: { vehicle: vehicleJson }
     });
   } catch (error) {
     return next(error);

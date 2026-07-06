@@ -39,6 +39,15 @@ VehicleHandover.init(
     fuelLevel: { type: DataTypes.DECIMAL(5, 2), allowNull: false },
     receiverNotes: { type: DataTypes.TEXT, allowNull: true },
     hasIssue: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    status: {
+      type: DataTypes.ENUM("pending", "approved", "rejected"),
+      allowNull: false,
+      defaultValue: "approved",
+    },
+    handoverImage: {
+      type: DataTypes.STRING(500),
+      allowNull: true,
+    },
   },
   {
     sequelize,

@@ -65,8 +65,24 @@ class ValidationMiddleware {
           return next(new AppError(formatJoiError(error), 400));
         }
 
-        if (["params", "body", "query"].includes(key)) {
+        if (["params", "body"].includes(key)) {
           req[key] = validatedValue;
+        }
+
+        if (key === "query") {
+          try {
+            delete req.query;
+            req.query = validatedValue;
+          } catch (e) {
+            if (req.query && typeof req.query === "object") {
+              for (const prop of Object.keys(req.query)) {
+                delete req.query[prop];
+              }
+              Object.assign(req.query, validatedValue);
+            } else {
+              req.query = validatedValue;
+            }
+          }
         }
       }
 

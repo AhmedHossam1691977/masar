@@ -1,0 +1,3693 @@
+openapi: 3.0.3
+info:
+  title: Masar Backend API Documentation
+  description: Complete REST API documentation for the Masar Backend system, built with Express, Sequelize, and Joi.
+  version: 1.0.0
+servers:
+  - url: http://localhost:5000/api/v1
+    description: Local development server
+  - url: /uploads
+    description: Static uploads server prefix (e.g., uploads/users, uploads/fuel-logs)
+
+security:
+  - bearerAuth: []
+
+paths:
+  # --- Auth Module ---
+  /auth/register:
+    post:
+      summary: Register a new user
+      description: Create a user account (public route). Only safe fields (excluding password, resetCode, etc.) are returned in the response.
+      tags:
+        - Auth
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+                - password
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                  example: John Doe
+                email:
+                  type: string
+                  format: email
+                  maxLength: 255
+                  example: john.doe@example.com
+                password:
+                  type: string
+                  minLength: 6
+                  maxLength: 255
+                  example: securepassword123
+                phone:
+                  type: string
+                  maxLength: 30
+                  example: "+201234567890"
+                nationalId:
+                  type: string
+                  maxLength: 50
+                  example: "29012345678901"
+      responses:
+        "201":
+          description: User registered successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: User registered successfully
+                  data:
+                    type: object
+                    properties:
+                      user:
+                        $ref: '#/components/schemas/User'
+        "400":
+          description: Validation error or duplicate entry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/login:
+    post:
+      summary: Log in user
+      description: Authenticate user using email/phone and password. Returns a JWT token.
+      tags:
+        - Auth
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - identifier
+                - password
+              properties:
+                identifier:
+                  type: string
+                  description: Email address or Phone number
+                  example: john.doe@example.com
+                password:
+                  type: string
+                  minLength: 6
+                  maxLength: 255
+                  example: securepassword123
+      responses:
+        "200":
+          description: Login successful.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: Login successful
+                  data:
+                    type: object
+                    properties:
+                      token:
+                        type: string
+                        example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+                      user:
+                        $ref: '#/components/schemas/User'
+        "401":
+          description: Invalid credentials.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        "403":
+          description: Account is inactive, suspended, blocked, or deleted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/me:
+    get:
+      summary: Get current authenticated user details
+      description: Returns profile details for the currently logged-in user.
+      tags:
+        - Auth
+      responses:
+        "200":
+          description: Details fetched successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  data:
+                    type: object
+                    properties:
+                      user:
+                        $ref: '#/components/schemas/User'
+        "401":
+          description: Unauthorized. Authentication token missing or invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/logout:
+    post:
+      summary: Log out user
+      description: Logs out the current user by incrementing `tokenVersion`, invalidating all active JWTs.
+      tags:
+        - Auth
+      responses:
+        "200":
+          description: Logout successful.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: Logout successful
+                  data:
+                    type: string
+                    nullable: true
+                    example: null
+
+  /auth/change-password:
+    patch:
+      summary: Change password
+      description: Changes password for the logged-in user. Automatically bumps `tokenVersion` to invalidate active tokens.
+      tags:
+        - Auth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - currentPassword
+                - newPassword
+                - confirmPassword
+              properties:
+                currentPassword:
+                  type: string
+                  minLength: 6
+                  maxLength: 255
+                newPassword:
+                  type: string
+                  minLength: 6
+                  maxLength: 255
+                confirmPassword:
+                  type: string
+                  minLength: 6
+                  maxLength: 255
+                  description: Must match newPassword
+      responses:
+        "200":
+          description: Password changed successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: Password changed successfully
+                  data:
+                    type: string
+                    nullable: true
+                    example: null
+        "400":
+          description: Passwords do not match or current password is incorrect.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/forgot-password:
+    post:
+      summary: Request password reset link/code
+      description: Generates a reset code and sends it via email if the email is associated with the user account.
+      tags:
+        - Auth
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - identifier
+              properties:
+                identifier:
+                  type: string
+                  description: Email or Phone
+                  example: john.doe@example.com
+      responses:
+        "200":
+          description: If an account matches, a reset code has been sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: If an account matches that identifier, a reset code has been sent.
+                  data:
+                    type: string
+                    nullable: true
+                    example: null
+
+  /auth/verify-reset-code:
+    post:
+      summary: Verify password reset code
+      description: Verifies if the reset code is valid and has not expired.
+      tags:
+        - Auth
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - code
+              properties:
+                code:
+                  type: string
+                  example: "123456"
+      responses:
+        "200":
+          description: Reset code verified successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: Reset code verified successfully
+                  data:
+                    type: object
+                    properties:
+                      valid:
+                        type: boolean
+                        example: true
+        "400":
+          description: Expired or invalid code.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /auth/reset-password:
+    post:
+      summary: Reset password using code
+      description: Resets password using the reset code sent to email.
+      tags:
+        - Auth
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - code
+                - newPassword
+                - confirmPassword
+              properties:
+                code:
+                  type: string
+                  example: "123456"
+                newPassword:
+                  type: string
+                  minLength: 6
+                  maxLength: 255
+                confirmPassword:
+                  type: string
+                  minLength: 6
+                  maxLength: 255
+      responses:
+        "200":
+          description: Password reset successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: Password reset successfully
+                  data:
+                    type: string
+                    nullable: true
+                    example: null
+        "400":
+          description: Invalid code, mismatched passwords, or expired code.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  # --- Users Module ---
+  /users:
+    get:
+      summary: List all users
+      description: Returns a paginated list of users with search, filtering, sorting. Requires permission `users.view`.
+      tags:
+        - Users
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/SortQuery'
+        - $ref: '#/components/parameters/FieldsQuery'
+        - $ref: '#/components/parameters/KeywordQuery'
+        - name: includeDeleted
+          in: query
+          description: Whether to include soft deleted users in the results.
+          schema:
+            type: boolean
+        - name: roleId
+          in: query
+          description: Filter users by Role ID.
+          schema:
+            type: integer
+        - name: branchId
+          in: query
+          description: Filter users by Branch ID.
+          schema:
+            type: integer
+        - name: status
+          in: query
+          description: Filter users by status.
+          schema:
+            type: string
+            enum: [active, inactive, suspended]
+        - name: isActive
+          in: query
+          description: Filter users by active state.
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: Users list retrieved successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  data:
+                    type: object
+                    properties:
+                      users:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/User'
+                      count:
+                        type: integer
+                        example: 12
+        "403":
+          description: Forbidden - lacks `users.view` permission.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+    post:
+      summary: Create a user (Admin/Supervisor action)
+      description: Adds a new system user, generates a reset code, and sends a welcome email. Requires permission `users.create`.
+      tags:
+        - Users
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+                - password
+              properties:
+                name:
+                  type: string
+                  maxLength: 255
+                  example: Jane Smith
+                email:
+                  type: string
+                  format: email
+                  maxLength: 255
+                  example: jane.smith@example.com
+                password:
+                  type: string
+                  minLength: 6
+                  maxLength: 255
+                roleId:
+                  type: integer
+                  nullable: true
+                branchId:
+                  type: integer
+                  nullable: true
+                phone:
+                  type: string
+                  maxLength: 30
+                nationalId:
+                  type: string
+                  maxLength: 50
+                status:
+                  type: string
+                  enum: [active, inactive, suspended]
+                  default: active
+                isActive:
+                  type: boolean
+                  default: true
+                isBlocked:
+                  type: boolean
+                  default: false
+      responses:
+        "201":
+          description: User created successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: User created successfully
+                  data:
+                    type: object
+                    properties:
+                      user:
+                        $ref: '#/components/schemas/User'
+        "400":
+          description: Validation error or duplicate key entry.
+
+  /users/{id}:
+    get:
+      summary: Get details of a single user
+      description: Returns information for a specific user. Current user can access their own details, otherwise requires `users.view`.
+      tags:
+        - Users
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: User details retrieved.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  data:
+                    type: object
+                    properties:
+                      user:
+                        $ref: '#/components/schemas/User'
+        "404":
+          description: User not found.
+
+    patch:
+      summary: Update user details
+      description: Modifies fields for a specific user. Current user can modify their own details, otherwise requires `users.update`.
+      tags:
+        - Users
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  maxLength: 255
+                email:
+                  type: string
+                  format: email
+                  maxLength: 255
+                  nullable: true
+                password:
+                  type: string
+                  minLength: 6
+                  maxLength: 255
+                roleId:
+                  type: integer
+                  nullable: true
+                branchId:
+                  type: integer
+                  nullable: true
+                phone:
+                  type: string
+                  maxLength: 30
+                  nullable: true
+                nationalId:
+                  type: string
+                  maxLength: 50
+                  nullable: true
+                profileImage:
+                  type: string
+                  maxLength: 500
+                  nullable: true
+                status:
+                  type: string
+                  enum: [active, inactive, suspended]
+                isActive:
+                  type: boolean
+                isBlocked:
+                  type: boolean
+      responses:
+        "200":
+          description: User updated successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: User updated successfully
+                  data:
+                    type: object
+                    properties:
+                      user:
+                        $ref: '#/components/schemas/User'
+
+    put:
+      summary: Replace user details
+      description: Performs full replacement update on user fields. Requester can modify self, otherwise requires `users.update`.
+      tags:
+        - Users
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  maxLength: 255
+                email:
+                  type: string
+                  format: email
+                  maxLength: 255
+                  nullable: true
+                password:
+                  type: string
+                  minLength: 6
+                  maxLength: 255
+                roleId:
+                  type: integer
+                  nullable: true
+                branchId:
+                  type: integer
+                  nullable: true
+                phone:
+                  type: string
+                  maxLength: 30
+                  nullable: true
+                nationalId:
+                  type: string
+                  maxLength: 50
+                  nullable: true
+                profileImage:
+                  type: string
+                  maxLength: 500
+                  nullable: true
+                status:
+                  type: string
+                  enum: [active, inactive, suspended]
+                isActive:
+                  type: boolean
+                isBlocked:
+                  type: boolean
+      responses:
+        "200":
+          description: User updated successfully.
+
+    delete:
+      summary: Soft delete user
+      description: Marks a user as deleted (`isDeleted` = true, status = inactive, isActive = false). Requires `users.delete`.
+      tags:
+        - Users
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: User soft deleted successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: User soft deleted successfully
+                  data:
+                    type: string
+                    nullable: true
+                    example: null
+
+  /users/{id}/soft:
+    delete:
+      summary: Soft delete user (Alternative endpoint)
+      description: Explicit soft delete endpoint mapping. Marks user as deleted. Requires `users.delete`.
+      tags:
+        - Users
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: User soft deleted successfully.
+
+  /users/{id}/hard:
+    delete:
+      summary: Hard delete user
+      description: Deletes a user permanently from the database. Requires `users.delete`.
+      tags:
+        - Users
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: User deleted successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: User deleted successfully from database
+                  data:
+                    type: string
+                    nullable: true
+                    example: null
+
+  /users/{id}/image:
+    patch:
+      summary: Upload user profile image
+      description: Uploads and sets user profile image. Supports multipart/form-data. Requester can upload for self, otherwise requires `users.update`.
+      tags:
+        - Users
+        - Uploads
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - image
+              properties:
+                image:
+                  type: string
+                  format: binary
+                  description: User profile image file (max 5MB, format image/*).
+      responses:
+        "200":
+          description: Profile image uploaded successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: Profile image updated successfully
+                  data:
+                    type: object
+                    properties:
+                      user:
+                        $ref: '#/components/schemas/User'
+
+  /users/{id}/profile-image:
+    patch:
+      summary: Upload user profile image (Alternative endpoint)
+      description: Uploads profile image file. Requester can upload for self, otherwise requires `users.update`.
+      tags:
+        - Users
+        - Uploads
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - image
+              properties:
+                image:
+                  type: string
+                  format: binary
+      responses:
+        "200":
+          description: Profile image uploaded successfully.
+
+  /users/{id}/supervised-branches:
+    get:
+      summary: List branches supervised by user
+      description: Fetches branches supervised by this user. Requester can access own list, otherwise requires `users.view`.
+      tags:
+        - Users
+        - Branches
+        - Supervisors
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: List of supervised branches returned.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  data:
+                    type: object
+                    properties:
+                      branches:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Branch'
+
+  /users/{id}/branches:
+    get:
+      summary: Get direct branch for a user
+      description: Fetches the primary branch details mapped directly to the user. Requires `branches.manage`.
+      tags:
+        - Users
+        - Branches
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Branches fetched.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  data:
+                    type: object
+                    properties:
+                      branch:
+                        $ref: '#/components/schemas/Branch'
+
+  # --- Branches Module ---
+  /branches:
+    get:
+      summary: List all branches
+      description: Returns a paginated list of branches. Requires token authentication.
+      tags:
+        - Branches
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/SortQuery'
+        - $ref: '#/components/parameters/FieldsQuery'
+        - $ref: '#/components/parameters/KeywordQuery'
+        - name: organizationId
+          in: query
+          description: Filter branches by organization.
+          schema:
+            type: integer
+        - name: status
+          in: query
+          description: Filter branches by status.
+          schema:
+            type: string
+            enum: [active, inactive]
+        - name: isActive
+          in: query
+          description: Filter branches by active status.
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: Branches list retrieved successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  data:
+                    type: object
+                    properties:
+                      branches:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Branch'
+                      count:
+                        type: integer
+                        example: 5
+
+    post:
+      summary: Create a new branch
+      description: Creates a branch. Requires `branches.manage` permission.
+      tags:
+        - Branches
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+              properties:
+                name:
+                  type: string
+                  example: Cairo Branch
+                code:
+                  type: string
+                  maxLength: 255
+                  example: CAI-01
+                address:
+                  type: string
+                  maxLength: 255
+                  example: "123 Nile St, Cairo"
+                phone:
+                  type: string
+                  maxLength: 50
+                  example: "+20211223344"
+                email:
+                  type: string
+                  format: email
+                  example: branch.cairo@example.com
+                managerName:
+                  type: string
+                  maxLength: 255
+                  example: Ahmed Ali
+                notes:
+                  type: string
+                  example: General branch notes.
+                latitude:
+                  type: number
+                  example: 30.0444
+                longitude:
+                  type: number
+                  example: 31.2357
+                organizationId:
+                  type: integer
+                  example: 1
+                status:
+                  type: string
+                  enum: [active, inactive]
+                  default: active
+                isActive:
+                  type: boolean
+                  default: true
+      responses:
+        "201":
+          description: Branch created successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: Branch created successfully
+                  data:
+                    type: object
+                    properties:
+                      branch:
+                        $ref: '#/components/schemas/Branch'
+
+  /branches/{id}:
+    get:
+      summary: Get detailed branch details
+      description: Fetches details for a single branch. Requires token authentication.
+      tags:
+        - Branches
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Branch details returned.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  data:
+                    type: object
+                    properties:
+                      branch:
+                        $ref: '#/components/schemas/Branch'
+
+    patch:
+      summary: Update branch details
+      description: Updates fields of an existing branch. Requires `branches.manage` permission.
+      tags:
+        - Branches
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                code:
+                  type: string
+                  nullable: true
+                address:
+                  type: string
+                  nullable: true
+                phone:
+                  type: string
+                  nullable: true
+                email:
+                  type: string
+                  format: email
+                  nullable: true
+                managerName:
+                  type: string
+                  nullable: true
+                notes:
+                  type: string
+                  nullable: true
+                latitude:
+                  type: number
+                  nullable: true
+                longitude:
+                  type: number
+                  nullable: true
+                organizationId:
+                  type: integer
+                  nullable: true
+                status:
+                  type: string
+                  enum: [active, inactive]
+                isActive:
+                  type: boolean
+      responses:
+        "200":
+          description: Branch updated successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: Branch updated successfully
+                  data:
+                    type: object
+                    properties:
+                      branch:
+                        $ref: '#/components/schemas/Branch'
+
+  /branches/{id}/supervisors:
+    get:
+      summary: Get supervisors of a branch
+      description: Lists the users mapped as supervisors for this branch. Requires token authentication.
+      tags:
+        - Branches
+        - Supervisors
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Branch supervisors returned.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  data:
+                    type: object
+                    properties:
+                      supervisors:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/User'
+
+    post:
+      summary: Assign supervisor to branch
+      description: Mappings a supervisor to a branch. The assigned user must have a role with supervisor-level attributes. Requires `branches.manage`.
+      tags:
+        - Branches
+        - Supervisors
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - userId
+              properties:
+                userId:
+                  type: integer
+                  example: 3
+      responses:
+        "200":
+          description: Supervisor assigned successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: Supervisor assigned to branch successfully
+                  data:
+                    type: object
+                    properties:
+                      branchUser:
+                        type: object
+                        properties:
+                          id:
+                            type: integer
+                          branchId:
+                            type: integer
+                          userId:
+                            type: integer
+                          relationType:
+                            type: string
+                            example: supervisor
+
+  /branches/{id}/supervisors/{userId}:
+    delete:
+      summary: Remove branch supervisor
+      description: Deletes supervisor mapping from the branch. Automatically sets a fallback primary supervisor if the primary supervisor is removed. Requires `branches.manage`.
+      tags:
+        - Branches
+        - Supervisors
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+        - name: userId
+          in: path
+          required: true
+          description: ID of supervisor user to remove
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Supervisor removed successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: Supervisor removed from branch successfully
+                  data:
+                    type: string
+                    nullable: true
+                    example: null
+
+  /branches/{id}/members:
+    get:
+      summary: Get members of a branch
+      description: Lists users belonging directly to this branch. Requires token authentication.
+      tags:
+        - Branches
+        - Delegates
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Branch members returned.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  data:
+                    type: object
+                    properties:
+                      members:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/User'
+
+    post:
+      summary: Add member to branch
+      description: Links a user to a branch by setting their `branchId` attribute. Requires `branches.manage`.
+      tags:
+        - Branches
+        - Delegates
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - userId
+              properties:
+                userId:
+                  type: integer
+                  example: 5
+      responses:
+        "200":
+          description: Member added successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: Member added to branch successfully
+                  data:
+                    type: object
+                    properties:
+                      user:
+                        $ref: '#/components/schemas/User'
+
+  /branches/{id}/members/{userId}:
+    delete:
+      summary: Remove member from branch
+      description: Unlinks user from branch (nullifies their `branchId`). Requires `branches.manage`.
+      tags:
+        - Branches
+        - Delegates
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+        - name: userId
+          in: path
+          required: true
+          description: ID of member user to remove
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Member removed successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: Member removed from branch successfully
+                  data:
+                    type: object
+                    properties:
+                      user:
+                        $ref: '#/components/schemas/User'
+
+  # --- Tasks Module ---
+  /tasks:
+    get:
+      summary: List all tasks
+      description: Retrieves a list of tasks. Supports pagination, keyword searches, filtering. Requires token authentication.
+      tags:
+        - Tasks
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/SortQuery'
+        - $ref: '#/components/parameters/FieldsQuery'
+        - $ref: '#/components/parameters/KeywordQuery'
+        - name: assignedById
+          in: query
+          description: Filter tasks assigned by a specific user.
+          schema:
+            type: integer
+        - name: assignedToId
+          in: query
+          description: Filter tasks assigned to a specific user.
+          schema:
+            type: integer
+        - name: branchId
+          in: query
+          description: Filter tasks by branch.
+          schema:
+            type: integer
+        - name: status
+          in: query
+          description: Filter tasks by status.
+          schema:
+            type: string
+            enum: [pending, in_progress, done, completed, cancelled]
+        - name: priority
+          in: query
+          description: Filter tasks by priority.
+          schema:
+            type: string
+            enum: [low, medium, high, urgent]
+      responses:
+        "200":
+          description: Tasks fetched.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  data:
+                    type: object
+                    properties:
+                      tasks:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Task'
+                      count:
+                        type: integer
+                        example: 22
+
+    post:
+      summary: Create a task
+      description: Creates a task assigned to a user, logs task creation status update, and generates notifications. Requires `tasks.create` or similar writes permission.
+      tags:
+        - Tasks
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - title
+                - assignedToId
+              properties:
+                title:
+                  type: string
+                  maxLength: 255
+                  example: Deliver equipment to Site A
+                description:
+                  type: string
+                  example: Pick up package from main warehouse and drop it at Branch.
+                assignedToId:
+                  type: integer
+                  example: 5
+                branchId:
+                  type: integer
+                  nullable: true
+                  example: 2
+                priority:
+                  type: string
+                  enum: [low, medium, high, urgent]
+                  default: medium
+                dueAt:
+                  type: string
+                  format: date-time
+                dueDate:
+                  type: string
+                  format: date-time
+                locationAddress:
+                  type: string
+                  example: "45 Nile St, Cairo"
+                latitude:
+                  type: number
+                  example: 30.045
+                longitude:
+                  type: number
+                  example: 31.236
+      responses:
+        "201":
+          description: Task created successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: Task created successfully
+                  data:
+                    type: object
+                    properties:
+                      task:
+                        $ref: '#/components/schemas/Task'
+
+  /tasks/{id}:
+    get:
+      summary: Get task details
+      description: Fetches task details, including status updates history and comments list. Requires token authentication.
+      tags:
+        - Tasks
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Task details retrieved.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  data:
+                    type: object
+                    properties:
+                      task:
+                        $ref: '#/components/schemas/Task'
+
+    patch:
+      summary: Update task details
+      description: Modifies general fields of a task (title, priority, details, etc.). Requires `tasks.update` permission.
+      tags:
+        - Tasks
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                description:
+                  type: string
+                  nullable: true
+                branchId:
+                  type: integer
+                  nullable: true
+                priority:
+                  type: string
+                  enum: [low, medium, high, urgent]
+                dueAt:
+                  type: string
+                  format: date-time
+                  nullable: true
+                dueDate:
+                  type: string
+                  format: date-time
+                  nullable: true
+                locationAddress:
+                  type: string
+                  nullable: true
+                latitude:
+                  type: number
+                  nullable: true
+                longitude:
+                  type: number
+                  nullable: true
+      responses:
+        "200":
+          description: Task updated successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: Task updated successfully
+                  data:
+                    type: object
+                    properties:
+                      task:
+                        $ref: '#/components/schemas/Task'
+
+    delete:
+      summary: Cancel task
+      description: Cancels the task (marks status as `cancelled`). Same functionality as PATCH /tasks/{id}/cancel. Requires task cancellation capability.
+      tags:
+        - Tasks
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Task cancelled successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: Task cancelled successfully
+                  data:
+                    type: object
+                    properties:
+                      task:
+                        $ref: '#/components/schemas/Task'
+
+  /tasks/{id}/status:
+    patch:
+      summary: Update task status
+      description: Modifies the status of a task, inserts a status log entry, and triggers notifications. Requires task assignee or manager roles.
+      tags:
+        - Tasks
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - status
+              properties:
+                status:
+                  type: string
+                  enum: [pending, in_progress, done, completed, cancelled]
+                  example: in_progress
+                note:
+                  type: string
+                  example: Started driving to delivery location.
+                attachmentUrl:
+                  type: string
+                  example: http://example.com/uploads/receipt.png
+      responses:
+        "200":
+          description: Task status updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: Task status updated successfully
+                  data:
+                    type: object
+                    properties:
+                      task:
+                        $ref: '#/components/schemas/Task'
+
+  /tasks/{id}/reassign:
+    patch:
+      summary: Reassign task to another user
+      description: Changes task assignee and generates notification alerts. Requires reassign/update permissions.
+      tags:
+        - Tasks
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - assignedToId
+              properties:
+                assignedToId:
+                  type: integer
+                  example: 6
+      responses:
+        "200":
+          description: Task reassigned.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: Task reassigned successfully
+                  data:
+                    type: object
+                    properties:
+                      task:
+                        $ref: '#/components/schemas/Task'
+
+  /tasks/{id}/cancel:
+    patch:
+      summary: Cancel a task
+      description: Sets task status to `cancelled` and alerts relevant users.
+      tags:
+        - Tasks
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Task cancelled.
+
+  /tasks/{id}/comments:
+    post:
+      summary: Add comment to task
+      description: Submits a comment on a task.
+      tags:
+        - Tasks
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - comment
+              properties:
+                comment:
+                  type: string
+                  example: Delivery address verified.
+                attachment:
+                  type: string
+                  example: http://example.com/uploads/doc.pdf
+      responses:
+        "201":
+          description: Comment added.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: Comment added to task successfully
+                  data:
+                    type: object
+                    properties:
+                      comment:
+                        $ref: '#/components/schemas/TaskComment'
+
+  /tasks/{taskId}/comments/{commentId}:
+    patch:
+      summary: Update task comment
+      description: Updates an existing comment. Users can only update their own comments unless they have elevated permissions.
+      tags:
+        - Tasks
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: commentId
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                comment:
+                  type: string
+                attachment:
+                  type: string
+                  nullable: true
+      responses:
+        "200":
+          description: Comment updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: Comment updated successfully
+                  data:
+                    type: object
+                    properties:
+                      comment:
+                        $ref: '#/components/schemas/TaskComment'
+
+    delete:
+      summary: Delete task comment
+      description: Removes a comment from a task. Requester must be comment owner or a manager.
+      tags:
+        - Tasks
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: commentId
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Comment deleted successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: Comment deleted successfully
+                  data:
+                    type: string
+                    nullable: true
+                    example: null
+
+  # --- Vehicles Module ---
+  /vehicles:
+    get:
+      summary: List all vehicles
+      description: Fetches a list of vehicles. Requires `vehicles.track` permission.
+      tags:
+        - Vehicles
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/SortQuery'
+        - $ref: '#/components/parameters/FieldsQuery'
+        - $ref: '#/components/parameters/KeywordQuery'
+        - name: branchId
+          in: query
+          schema:
+            type: integer
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [available, assigned, in_use, maintenance, inactive, out_of_service]
+        - name: year
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Vehicles listed successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  data:
+                    type: object
+                    properties:
+                      vehicles:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Vehicle'
+                      count:
+                        type: integer
+
+    post:
+      summary: Create a vehicle
+      description: Adds a new vehicle to the fleet database. Requires `vehicles.manage` permission.
+      tags:
+        - Vehicles
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - plateNumber
+              properties:
+                plateNumber:
+                  type: string
+                  example: "XYZ-1234"
+                brand:
+                  type: string
+                  example: Toyota
+                model:
+                  type: string
+                  example: Hilux
+                year:
+                  type: integer
+                  example: 2023
+                color:
+                  type: string
+                  example: White
+                branchId:
+                  type: integer
+                  example: 1
+                status:
+                  type: string
+                  enum: [available, assigned, in_use, maintenance, inactive, out_of_service]
+                  default: available
+                currentOdometer:
+                  type: number
+                  example: 12500.5
+                notes:
+                  type: string
+      responses:
+        "201":
+          description: Vehicle created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  meta:
+                    $ref: '#/components/schemas/MetaSuccess'
+                  message:
+                    type: string
+                    example: Vehicle created successfully
+                  data:
+                    type: object
+                    properties:
+                      vehicle:
+                        $ref: '#/components/schemas/Vehicle'
+
+  /vehicles/{id}:
+    get:
+      summary: Get single vehicle details
+      description: Returns specific vehicle specifications with checks, logs, active handovers. Requires `vehicles.track`.
+      tags:
+        - Vehicles
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Vehicle details fetched.
+
+    patch:
+      summary: Update vehicle properties
+      description: Modifies metadata fields of a vehicle. Requires `vehicles.manage`.
+      tags:
+        - Vehicles
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                plateNumber:
+                  type: string
+                brand:
+                  type: string
+                model:
+                  type: string
+                year:
+                  type: integer
+                color:
+                  type: string
+                branchId:
+                  type: integer
+                status:
+                  type: string
+                  enum: [available, assigned, in_use, maintenance, inactive, out_of_service]
+                currentOdometer:
+                  type: number
+                notes:
+                  type: string
+      responses:
+        "200":
+          description: Vehicle updated.
+
+    put:
+      summary: Replace vehicle properties
+      description: Full replace of vehicle object attributes. Requires `vehicles.manage`.
+      tags:
+        - Vehicles
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Vehicle replaced.
+
+    delete:
+      summary: Hard delete vehicle
+      description: Removes vehicle record completely. Requires `vehicles.manage`.
+      tags:
+        - Vehicles
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Vehicle deleted.
+
+  /vehicles/{id}/current-holder:
+    get:
+      summary: Get current custodian details of a vehicle
+      description: Fetches user information holding current custody of this vehicle (from active Custody tables). Requires `vehicles.track`.
+      tags:
+        - Vehicles
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Current holder data returned.
+
+  /vehicles/{id}/handovers:
+    get:
+      summary: Get vehicle handovers history
+      description: Retrieves a logs listing of vehicle handovers between system users. Requires `vehicles.track`.
+      tags:
+        - Vehicles
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Handovers history list.
+
+  /vehicles/{id}/assignments:
+    get:
+      summary: Get historical vehicle assignments (Deprecated)
+      description: ⚠️ Read-only legacy data retrieval. Deprecated since July 2026, replaced by Custody + Handovers model. Requires `vehicles.track`.
+      tags:
+        - Vehicles
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Historical records list.
+
+  /vehicles/{id}/checks:
+    get:
+      summary: List vehicle inspection checks history
+      description: Returns a listing of inspections submitted for this vehicle. Requires `vehicles.track`.
+      tags:
+        - Vehicles
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Checks logs list.
+
+    post:
+      summary: Record vehicle check/inspection
+      description: Submits odometer, fuel, and visual condition reports. Requires `vehicles.manage` permission.
+      tags:
+        - Vehicles
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                odometer:
+                  type: number
+                  example: 12550
+                fuelLevel:
+                  type: number
+                  example: 75.5
+                condition:
+                  type: string
+                  enum: [good, needs_maintenance, damaged]
+                  default: good
+                notes:
+                  type: string
+                checkedAt:
+                  type: string
+                  format: date-time
+      responses:
+        "201":
+          description: Check registered successfully.
+
+  /vehicles/{id}/status-logs:
+    get:
+      summary: List vehicle status change logs
+      description: Retrieves logs tracking status switches. Requires `vehicles.track`.
+      tags:
+        - Vehicles
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Status logs returned.
+
+    post:
+      summary: Change vehicle status log
+      description: Records status transitions (e.g. available, maintenance). Requires `vehicles.manage`.
+      tags:
+        - Vehicles
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - status
+              properties:
+                status:
+                  type: string
+                  enum: [available, in_use, maintenance, out_of_service]
+                odometerReading:
+                  type: integer
+                notes:
+                  type: string
+                recordedAt:
+                  type: string
+                  format: date-time
+      responses:
+        "201":
+          description: Status change logged.
+
+  /vehicles/{id}/handover:
+    post:
+      summary: Transfer vehicle custody (Handover)
+      description: Transfers vehicle custody, ends existing custody record, and opens a new one. Creates a handover ticket and warns supervisors of potential issues if checked. Requires `vehicles.manage`.
+      tags:
+        - Vehicles
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - vehicleId
+                - toUserId
+                - odometerReading
+                - fuelLevel
+                - hasIssue
+              properties:
+                vehicleId:
+                  type: integer
+                  example: 1
+                toUserId:
+                  type: integer
+                  description: Target custodian user ID
+                  example: 5
+                odometerReading:
+                  type: number
+                  example: 13000
+                fuelLevel:
+                  type: number
+                  description: Fuel tank percentage
+                  example: 80.0
+                receiverNotes:
+                  type: string
+                hasIssue:
+                  type: boolean
+                  description: Set true to flag handover issue alert
+      responses:
+        "200":
+          description: Handover logged and custody transferred.
+
+  # --- Assets Module ---
+  /assets:
+    get:
+      summary: List all custody assets
+      description: Paginated asset list. Requires `assets.view`.
+      tags:
+        - Assets
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/SortQuery'
+        - $ref: '#/components/parameters/FieldsQuery'
+        - $ref: '#/components/parameters/KeywordQuery'
+        - name: branchId
+          in: query
+          schema:
+            type: integer
+        - name: type
+          in: query
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [available, assigned, in_use, returned, maintenance, lost, damaged]
+      responses:
+        "200":
+          description: Assets listed.
+
+    post:
+      summary: Create new asset
+      description: Adds a custody asset to warehouse inventory. Requires `assets.manage`.
+      tags:
+        - Assets
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+              properties:
+                name:
+                  type: string
+                  example: iPad Pro 12"
+                type:
+                  type: string
+                  default: other
+                  example: Tablet
+                serialNumber:
+                  type: string
+                  example: SN-iPad-9923
+                branchId:
+                  type: integer
+                value:
+                  type: number
+                  example: 950.00
+                status:
+                  type: string
+                  enum: [available, assigned, in_use, returned, maintenance, lost, damaged]
+                  default: available
+                notes:
+                  type: string
+      responses:
+        "201":
+          description: Asset created.
+
+  /assets/{id}:
+    get:
+      summary: Get asset profile detail
+      description: Returns single asset details with assignment log history. Requires `assets.view`.
+      tags:
+        - Assets
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Asset detail returned.
+
+    patch:
+      summary: Update asset profile
+      description: Modifies asset details. Requires `assets.manage`.
+      tags:
+        - Assets
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Asset updated.
+
+    put:
+      summary: Replace asset properties
+      description: Performs full updates. Requires `assets.manage`.
+      tags:
+        - Assets
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Asset replaced.
+
+    delete:
+      summary: Delete asset
+      description: Deletes asset from inventory database. Requires `assets.manage`.
+      tags:
+        - Assets
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Asset deleted.
+
+  /assets/{id}/assign:
+    post:
+      summary: Assign asset to custodian user
+      description: Assigns custody. Releases previous assignments automatically. Requires `assets.manage`.
+      tags:
+        - Assets
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - userId
+              properties:
+                userId:
+                  type: integer
+                  example: 5
+                handoverNotes:
+                  type: string
+                  example: Handed over in original box.
+      responses:
+        "200":
+          description: Asset assigned successfully.
+
+  /assets/{id}/return:
+    patch:
+      summary: Returns assigned asset
+      description: Registers returns, updates asset status back to available, and logs comments. Requires `assets.manage`.
+      tags:
+        - Assets
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                returnNotes:
+                  type: string
+                  example: Returned with light scratches.
+      responses:
+        "200":
+          description: Asset return registered.
+
+  /assets/{id}/assignments:
+    get:
+      summary: List assignment logs history for asset
+      description: Returns logs for the historical assignments of this asset. Requires `assets.view`.
+      tags:
+        - Assets
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+        - name: returnedAt
+          in: query
+          schema:
+            type: boolean
+        - name: userId
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: History list returned.
+
+  # --- Tracking Module ---
+  /tracking/location:
+    post:
+      summary: Submit delegate location ping (GPS)
+      description: Endpoint for mobile GPS ping submissions. Broadcasts updates to supervisors using Socket.IO. Requires `tracking.submit`.
+      tags:
+        - Tracking
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - latitude
+                - longitude
+              properties:
+                latitude:
+                  type: number
+                  format: float
+                  example: 30.0444
+                longitude:
+                  type: number
+                  format: float
+                  example: 31.2357
+                accuracy:
+                  type: number
+                  example: 10.5
+                speed:
+                  type: number
+                  example: 22.4
+                batteryLevel:
+                  type: integer
+                  minimum: 0
+                  maximum: 100
+                  example: 85
+                recordedAt:
+                  type: string
+                  format: date-time
+      responses:
+        "201":
+          description: Location ping recorded.
+
+  /tracking/latest:
+    get:
+      summary: Get latest locations of all users (RepLocation)
+      description: Fetches latest GPS positions from reps tracking lists. Requires `tracking.view`.
+      tags:
+        - Tracking
+      parameters:
+        - name: userId
+          in: query
+          schema:
+            type: integer
+        - name: branchId
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Rep positions returned.
+
+  /tracking/delegates/latest:
+    get:
+      summary: Get latest locations of visible delegates
+      description: Fetches latest GPS markers for delegates visible to the calling user based on supervisor assignment rules. Requires `tracking.view`.
+      tags:
+        - Tracking
+      responses:
+        "200":
+          description: List of latest delegate location records.
+
+  /tracking/delegates/{delegateId}/latest:
+    get:
+      summary: Get latest location of specific delegate
+      description: Returns the latest coordinate ping registered for the delegate. Requires `tracking.view`.
+      tags:
+        - Tracking
+      parameters:
+        - name: delegateId
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Latest delegate location returned.
+
+  /tracking/delegates/{delegateId}/history:
+    get:
+      summary: View location pings history for a delegate
+      description: Fetches historical GPS log points list. Requires `tracking.view`.
+      tags:
+        - Tracking
+      parameters:
+        - name: delegateId
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        "200":
+          description: Coordinates log trace array.
+
+  /tracking/routes/start:
+    post:
+      summary: Start a tracking route (Trip)
+      description: Starts route tracking. Fails if the user has an active route open. Requires `tracking.submit`.
+      tags:
+        - Tracking
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                vehicleId:
+                  type: integer
+                taskId:
+                  type: integer
+                startLat:
+                  type: number
+                startLng:
+                  type: number
+                startTime:
+                  type: string
+                  format: date-time
+      responses:
+        "201":
+          description: Route tracking session started.
+
+  /tracking/routes/{id}/points:
+    post:
+      summary: Append coordinate breadcrumbs to active route
+      description: Pushes points trace array into the active route tracking session. Requires `tracking.submit`.
+      tags:
+        - Tracking
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - points
+              properties:
+                points:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - latitude
+                      - longitude
+                    properties:
+                      latitude:
+                        type: number
+                      longitude:
+                        type: number
+                      accuracy:
+                        type: number
+                      speed:
+                        type: number
+                      batteryLevel:
+                        type: integer
+                      recordedAt:
+                        type: string
+                        format: date-time
+      responses:
+        "200":
+          description: Coordinates appended.
+
+  /tracking/routes/{id}/end:
+    patch:
+      summary: End active route tracking session
+      description: Closes active route, records endpoints, and computes trip distance (Haversine km). Requires `tracking.submit`.
+      tags:
+        - Tracking
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                endLat:
+                  type: number
+                endLng:
+                  type: number
+                endTime:
+                  type: string
+                  format: date-time
+      responses:
+        "200":
+          description: Route ended and distance calculated.
+
+  /tracking/routes/history:
+    get:
+      summary: Get route history logs
+      description: Returns route history. Users can query their own history without extra permissions; viewing other users' routes requires `tracking.view` permission.
+      tags:
+        - Tracking
+      parameters:
+        - name: userId
+          in: query
+          schema:
+            type: integer
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        "200":
+          description: History listings returned.
+
+  # --- Fuel Module ---
+  /fuel-logs:
+    get:
+      summary: List fuel logs
+      description: Lists fuel registration logs. Supports paging, filters, approvals statuses. Requires `fuel.view`.
+      tags:
+        - Fuel
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/SortQuery'
+        - $ref: '#/components/parameters/FieldsQuery'
+        - $ref: '#/components/parameters/KeywordQuery'
+        - name: vehicleId
+          in: query
+          schema:
+            type: integer
+        - name: userId
+          in: query
+          schema:
+            type: integer
+        - name: delegateId
+          in: query
+          schema:
+            type: integer
+        - name: approvalStatus
+          in: query
+          schema:
+            type: string
+            enum: [pending, approved, rejected]
+        - name: dateFrom
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: dateTo
+          in: query
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: Fuel logs list returned.
+
+    post:
+      summary: Record fuel log
+      description: Logs refueling metrics. Supports multipart/form-data receipt image uploads. Requires `fuel.create`.
+      tags:
+        - Fuel
+        - Uploads
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - vehicleId
+                - liters
+                - pricePerLiter
+                - totalCost
+              properties:
+                vehicleId:
+                  type: integer
+                delegateId:
+                  type: integer
+                liters:
+                  type: number
+                pricePerLiter:
+                  type: number
+                totalCost:
+                  type: number
+                stationName:
+                  type: string
+                odometer:
+                  type: number
+                odometerReading:
+                  type: integer
+                receiptImage:
+                  type: string
+                  format: binary
+                  description: Refueling receipt image file (max 5MB, format image/*).
+                fueledAt:
+                  type: string
+                  format: date-time
+                recordedAt:
+                  type: string
+                  format: date-time
+      responses:
+        "201":
+          description: Fuel log recorded successfully.
+
+  /fuel-logs/{id}:
+    get:
+      summary: Get details of fuel log
+      description: Returns specific details for a single refueling receipt. Requires `fuel.view`.
+      tags:
+        - Fuel
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Log details retrieved.
+
+    patch:
+      summary: Update fuel log details
+      description: Updates refueling log specifications. Supports multipart/form-data uploads. Requires `fuel.update`.
+      tags:
+        - Fuel
+        - Uploads
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                vehicleId:
+                  type: integer
+                delegateId:
+                  type: integer
+                liters:
+                  type: number
+                pricePerLiter:
+                  type: number
+                totalCost:
+                  type: number
+                stationName:
+                  type: string
+                odometer:
+                  type: number
+                odometerReading:
+                  type: integer
+                receiptImage:
+                  type: string
+                  format: binary
+                fueledAt:
+                  type: string
+                  format: date-time
+                recordedAt:
+                  type: string
+                  format: date-time
+      responses:
+        "200":
+          description: Log updated successfully.
+
+    delete:
+      summary: Delete fuel log
+      description: Deletes refueling log record. Requires `fuel.delete`.
+      tags:
+        - Fuel
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Fuel log deleted.
+
+  /fuel-logs/{id}/approve:
+    patch:
+      summary: Approve fuel log request
+      description: Approves pending logs and triggers status alerts. Requires `fuel.approve` permission.
+      tags:
+        - Fuel
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Log approved.
+
+  /fuel-logs/{id}/reject:
+    patch:
+      summary: Reject fuel log request
+      description: Rejects logs and registers rejection comments. Requires `fuel.approve` permission.
+      tags:
+        - Fuel
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                rejectionReason:
+                  type: string
+                  maxLength: 2000
+                  example: Odometer reading mismatched.
+      responses:
+        "200":
+          description: Log rejected.
+
+  # --- Roles & Permissions Module ---
+  /roles-permissions/roles:
+    get:
+      summary: List system roles
+      description: Returns listing of user roles. Requires `roles.manage` permission.
+      tags:
+        - Roles
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/SortQuery'
+        - $ref: '#/components/parameters/FieldsQuery'
+        - $ref: '#/components/parameters/KeywordQuery'
+        - name: isActive
+          in: query
+          schema:
+            type: boolean
+        - name: isSystem
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: Roles array returned.
+
+    post:
+      summary: Create new user role
+      description: Registers custom roles. Prevents slug name duplicates. Requires `roles.manage` permission.
+      tags:
+        - Roles
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+                - slug
+              properties:
+                name:
+                  type: string
+                  maxLength: 100
+                  example: Regional Auditor
+                slug:
+                  type: string
+                  pattern: ^[a-z0-9]+(?:[_-][a-z0-9]+)*$
+                  maxLength: 50
+                  example: regional-auditor
+                description:
+                  type: string
+                  maxLength: 500
+      responses:
+        "201":
+          description: Role created.
+
+  /roles-permissions/permissions:
+    get:
+      summary: List system permissions
+      description: Returns system configuration capabilities list. Requires `permissions.manage` permission.
+      tags:
+        - Permissions
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/SortQuery'
+        - $ref: '#/components/parameters/FieldsQuery'
+        - $ref: '#/components/parameters/KeywordQuery'
+        - name: module
+          in: query
+          schema:
+            type: string
+        - name: isActive
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: Permissions list returned.
+
+  /roles-permissions/roles/{id}:
+    get:
+      summary: Get role specifications
+      description: Returns details of a specific role, including permissions assigned. Requires `roles.manage`.
+      tags:
+        - Roles
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Role details.
+
+    patch:
+      summary: Update role details
+      description: Modifies role name, details, active state. Requires `roles.manage`.
+      tags:
+        - Roles
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                description:
+                  type: string
+                isActive:
+                  type: boolean
+      responses:
+        "200":
+          description: Role updated.
+
+    delete:
+      summary: Delete role
+      description: Deletes user role. Fails if role is tied to active users or marked as system-protected. Requires `roles.manage`.
+      tags:
+        - Roles
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Role deleted.
+
+  /roles-permissions/roles/{id}/permissions:
+    get:
+      summary: List permissions assigned to a role
+      description: Lists the permissions assigned to this role. Requires `roles.manage`.
+      tags:
+        - Roles
+        - Permissions
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Role permissions listed.
+
+    put:
+      summary: Replace role permissions assignments
+      description: Overwrites assigned capabilities for this role with the provided list of permission IDs. Requires `permissions.manage`.
+      tags:
+        - Roles
+        - Permissions
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - permissionIds
+              properties:
+                permissionIds:
+                  type: array
+                  items:
+                    type: integer
+                  example: [1, 2, 5, 8]
+      responses:
+        "200":
+          description: Permissions updated.
+
+  # --- Supervisor Delegates Module ---
+  /supervisor-delegates:
+    get:
+      summary: List supervisor-delegate mappings
+      description: Returns mappings between supervisors and delegates. Requires `supervisor_delegates.manage`.
+      tags:
+        - Supervisors
+        - Delegates
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/SortQuery'
+        - $ref: '#/components/parameters/FieldsQuery'
+        - name: supervisorId
+          in: query
+          schema:
+            type: integer
+        - name: delegateId
+          in: query
+          schema:
+            type: integer
+        - name: isActive
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: Mappings retrieved successfully.
+
+    post:
+      summary: Map supervisor to delegate
+      description: Links supervisor to delegate. Fails if they do not share branches. Requires `supervisor_delegates.manage`.
+      tags:
+        - Supervisors
+        - Delegates
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - supervisorId
+                - delegateId
+              properties:
+                supervisorId:
+                  type: integer
+                  example: 3
+                delegateId:
+                  type: integer
+                  example: 5
+      responses:
+        "201":
+          description: Mapping created.
+
+  /supervisor-delegates/{id}:
+    get:
+      summary: Get mapping details
+      description: Returns details of a specific supervisor-delegate link. Requires `supervisor_delegates.manage`.
+      tags:
+        - Supervisors
+        - Delegates
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Mapping details returned.
+
+    patch:
+      summary: Update mapping status
+      description: Updates the active status of the mapping. Requires `supervisor_delegates.manage`.
+      tags:
+        - Supervisors
+        - Delegates
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - isActive
+              properties:
+                isActive:
+                  type: boolean
+                  example: false
+      responses:
+        "200":
+          description: Mapping updated.
+
+    delete:
+      summary: Remove mapping
+      description: Deletes supervisor-delegate link. Requires `supervisor_delegates.manage`.
+      tags:
+        - Supervisors
+        - Delegates
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Mapping removed.
+
+  /supervisor-delegates/supervisors/{id}/delegates:
+    get:
+      summary: List delegates mapped to a supervisor
+      description: Retrieves delegates linked to this supervisor user ID. Requires `supervisor_delegates.manage`.
+      tags:
+        - Supervisors
+        - Delegates
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Delegates list.
+
+  /supervisor-delegates/delegates/{id}/supervisors:
+    get:
+      summary: List supervisors mapped to a delegate
+      description: Retrieves supervisors linked to this delegate user ID. Requires `supervisor_delegates.manage`.
+      tags:
+        - Supervisors
+        - Delegates
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Supervisors list.
+
+  # --- Notifications Module ---
+  /notifications:
+    get:
+      summary: Get notifications for the authenticated user
+      description: Returns list of notifications. Requires token authentication.
+      tags:
+        - Notifications
+      parameters:
+        - name: isRead
+          in: query
+          schema:
+            type: boolean
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        "200":
+          description: Notifications returned.
+
+  /notifications/read-all:
+    patch:
+      summary: Mark all user notifications as read
+      description: Marks all unread alerts for this user as read. Requires token authentication.
+      tags:
+        - Notifications
+      responses:
+        "200":
+          description: All notifications marked as read.
+
+  /notifications/{id}/read:
+    patch:
+      summary: Mark notification as read
+      description: Marks a single notification alert as read. Requires token authentication.
+      tags:
+        - Notifications
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Notification marked as read.
+
+  # --- Chat Module ---
+  /chat:
+    post:
+      summary: Get or create supervisor-delegate chat session
+      description: Returns or creates chat session between supervisor and delegate. Requires `chat.send`.
+      tags:
+        - Chat
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - supervisorId
+                - delegateId
+              properties:
+                supervisorId:
+                  type: integer
+                  example: 3
+                delegateId:
+                  type: integer
+                  example: 5
+      responses:
+        "200":
+          description: Chat session details.
+
+  /chat/conversations:
+    get:
+      summary: List chat conversations for the current user
+      description: Returns active chats list with last message and unread counts. Requires `chat.send`.
+      tags:
+        - Chat
+      responses:
+        "200":
+          description: Chats list.
+
+  /chat/direct/messages:
+    get:
+      summary: Get direct messages thread between users
+      description: Retrieves DMs thread list. Requires `chat.send`.
+      tags:
+        - Chat
+      parameters:
+        - name: senderId
+          in: query
+          required: true
+          schema:
+            type: integer
+        - name: receiverId
+          in: query
+          required: true
+          schema:
+            type: integer
+        - name: branchId
+          in: query
+          schema:
+            type: integer
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        "200":
+          description: Messages thread returned.
+
+    post:
+      summary: Send direct message to user
+      description: Sends message. Requires `chat.send`.
+      tags:
+        - Chat
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - receiverId
+              properties:
+                branchId:
+                  type: integer
+                receiverId:
+                  type: integer
+                body:
+                  type: string
+                attachment:
+                  type: string
+      responses:
+        "201":
+          description: Message sent successfully.
+
+  /chat/direct/messages/{id}/read:
+    patch:
+      summary: Mark direct message as read
+      description: Marks DM as read. Requires `chat.send`.
+      tags:
+        - Chat
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Message marked as read.
+
+  /chat/{id}/messages:
+    get:
+      summary: List chat room messages
+      description: Returns listing of messages in a room. Requires `chat.send`.
+      tags:
+        - Chat
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        "200":
+          description: Messages list returned.
+
+    post:
+      summary: Post message to chat room
+      description: Sends message to chat room, broadcasts Socket.IO events, and alerts notifications. Requires `chat.send`.
+      tags:
+        - Chat
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - message
+              properties:
+                message:
+                  type: string
+                attachmentUrl:
+                  type: string
+      responses:
+        "201":
+          description: Message posted.
+
+  /chat/{id}/read:
+    patch:
+      summary: Acknowledge chat messages as read
+      description: Marks message IDs array read. Requires `chat.send`.
+      tags:
+        - Chat
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                messageIds:
+                  type: array
+                  items:
+                    type: integer
+      responses:
+        "200":
+          description: Messages read status acknowledged.
+
+  # --- Dashboard Module ---
+  /dashboard/summary:
+    get:
+      summary: Get dashboard statistics summary
+      description: Returns overall stats dashboard summary (total branches, tasks statuses, fuel log metrics, asset overview, etc.). Requires token authentication.
+      tags:
+        - Tasks
+        - Fuel
+        - Vehicles
+        - Assets
+        - Branches
+        - Users
+      responses:
+        "200":
+          description: Dashboard stats returned.
+
+  # --- Audit Module ---
+  /audit/logs:
+    get:
+      summary: Query system audit and activity logs
+      description: Returns a listing of logs. Can display AuditLogs only, ActivityLogs only, or a chronological merge of both. Requires `audit.view`.
+      tags:
+        - Audit
+      parameters:
+        - $ref: '#/components/parameters/PageQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/SortQuery'
+        - $ref: '#/components/parameters/FieldsQuery'
+        - $ref: '#/components/parameters/KeywordQuery'
+        - name: logType
+          in: query
+          schema:
+            type: string
+            enum: [audit, activity, all]
+            default: all
+        - name: userId
+          in: query
+          schema:
+            type: integer
+        - name: entityType
+          in: query
+          schema:
+            type: string
+        - name: entityId
+          in: query
+          schema:
+            type: integer
+        - name: module
+          in: query
+          schema:
+            type: string
+        - name: targetType
+          in: query
+          schema:
+            type: string
+        - name: targetId
+          in: query
+          schema:
+            type: integer
+        - name: dateFrom
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: dateTo
+          in: query
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: Logs returned.
+
+  # --- Organization Module ---
+  /organization:
+    get:
+      summary: Get singleton organization details
+      description: Returns details of the singleton organization, including branches listing. Requires token authentication.
+      tags:
+        - Organizations
+      responses:
+        "200":
+          description: Organization details returned.
+
+    post:
+      summary: Save organization settings
+      description: Upserts singleton organization metadata. Links orphan branches automatically. Requires `organization.manage`.
+      tags:
+        - Organizations
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+              properties:
+                name:
+                  type: string
+                  example: Masar Group
+                taxNumber:
+                  type: string
+                  example: "123-456-789"
+                commercialRegister:
+                  type: string
+                  example: "998234"
+                status:
+                  type: string
+                  enum: [active, inactive]
+                  default: active
+      responses:
+        "200":
+          description: Organization configuration saved.
+
+    put:
+      summary: Save organization settings (Full replace)
+      description: Upserts singleton organization metadata. Requires `organization.manage`.
+      tags:
+        - Organizations
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Saved successfully.
+
+    patch:
+      summary: Modify organization settings
+      description: Modifies singleton organization fields. Requires `organization.manage`.
+      tags:
+        - Organizations
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Modified successfully.
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    IdParam:
+      name: id
+      in: path
+      required: true
+      description: Unique ID parameter mapping.
+      schema:
+        type: integer
+    PageQuery:
+      name: page
+      in: query
+      description: Pagination page number (starts at 1).
+      schema:
+        type: integer
+        default: 1
+    LimitQuery:
+      name: limit
+      in: query
+      description: Number of elements per page page response (max 100).
+      schema:
+        type: integer
+        default: 10
+    SortQuery:
+      name: sort
+      in: query
+      description: Sorting criteria (e.g., `-createdAt`, `name`).
+      schema:
+        type: string
+    FieldsQuery:
+      name: fields
+      in: query
+      description: Comma-separated list of model attributes to select.
+      schema:
+        type: string
+    KeywordQuery:
+      name: keyword
+      in: query
+      description: String pattern search keywords.
+      schema:
+        type: string
+
+  schemas:
+    MetaSuccess:
+      type: object
+      properties:
+        status:
+          type: integer
+          example: 200
+        success:
+          type: boolean
+          example: true
+
+    ErrorResponse:
+      type: object
+      properties:
+        meta:
+          type: object
+          properties:
+            status:
+              type: integer
+              example: 400
+            success:
+              type: boolean
+              example: false
+        error:
+          type: object
+          properties:
+            message:
+              type: string
+              example: Error details and context logs message.
+            context:
+              type: object
+              additionalProperties: true
+
+    # --- Domain Models ---
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        email:
+          type: string
+          nullable: true
+        phone:
+          type: string
+          nullable: true
+        nationalId:
+          type: string
+          nullable: true
+        profileImage:
+          type: string
+          nullable: true
+        roleId:
+          type: integer
+          nullable: true
+        branchId:
+          type: integer
+          nullable: true
+        status:
+          type: string
+          enum: [active, inactive, suspended]
+        isActive:
+          type: boolean
+        isBlocked:
+          type: boolean
+        isDeleted:
+          type: boolean
+        passwordChangedAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastLoginAt:
+          type: string
+          format: date-time
+          nullable: true
+        tokenVersion:
+          type: integer
+        forceResetPassword:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        roleDetails:
+          $ref: '#/components/schemas/Role'
+        directBranch:
+          $ref: '#/components/schemas/Branch'
+
+    Role:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        slug:
+          type: string
+        description:
+          type: string
+          nullable: true
+        isActive:
+          type: boolean
+        isSystem:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    Permission:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        key:
+          type: string
+        description:
+          type: string
+          nullable: true
+        module:
+          type: string
+          nullable: true
+        isActive:
+          type: boolean
+
+    Branch:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        code:
+          type: string
+          nullable: true
+        address:
+          type: string
+          nullable: true
+        phone:
+          type: string
+          nullable: true
+        email:
+          type: string
+          nullable: true
+        managerName:
+          type: string
+          nullable: true
+        notes:
+          type: string
+          nullable: true
+        latitude:
+          type: number
+          nullable: true
+        longitude:
+          type: number
+          nullable: true
+        organizationId:
+          type: integer
+          nullable: true
+        supervisorId:
+          type: integer
+          nullable: true
+        status:
+          type: string
+          enum: [active, inactive]
+        isActive:
+          type: boolean
+
+    Task:
+      type: object
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        description:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum: [pending, in_progress, done, completed, cancelled]
+        priority:
+          type: string
+          enum: [low, medium, high, urgent]
+        assignedById:
+          type: integer
+        assignedToId:
+          type: integer
+        branchId:
+          type: integer
+          nullable: true
+        dueAt:
+          type: string
+          format: date-time
+          nullable: true
+        dueDate:
+          type: string
+          format: date-time
+          nullable: true
+        completedAt:
+          type: string
+          format: date-time
+          nullable: true
+        locationAddress:
+          type: string
+          nullable: true
+        latitude:
+          type: number
+          nullable: true
+        longitude:
+          type: number
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    TaskComment:
+      type: object
+      properties:
+        id:
+          type: integer
+        taskId:
+          type: integer
+        userId:
+          type: integer
+        comment:
+          type: string
+        attachment:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+
+    Vehicle:
+      type: object
+      properties:
+        id:
+          type: integer
+        plateNumber:
+          type: string
+        brand:
+          type: string
+          nullable: true
+        model:
+          type: string
+          nullable: true
+        year:
+          type: integer
+          nullable: true
+        color:
+          type: string
+          nullable: true
+        branchId:
+          type: integer
+          nullable: true
+        status:
+          type: string
+          enum: [available, assigned, in_use, maintenance, inactive, out_of_service]
+        currentOdometer:
+          type: number
+          nullable: true
+        notes:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time

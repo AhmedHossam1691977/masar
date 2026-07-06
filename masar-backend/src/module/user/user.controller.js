@@ -1,4 +1,6 @@
-import { Branch, Organization, Role, User } from "../../../database/models/index.js";
+import { Op } from "sequelize";
+import { Branch, Custody, Organization, Role, User, Vehicle } from "../../../database/models/index.js";
+import { notifyUser } from "../../services/notification.service.js";
 import { logActivity } from "../../services/audit.service.js";
 import { sendEmail } from "../../services/email/sendEmail.js";
 import { generateResetCode, getPasswordResetExpiryDate } from "../../utils/passwordReset.js";
@@ -56,8 +58,7 @@ export const addUser = async (req, res, next) => {
           `,
         });
       } catch (error) {
-        await user.destroy();
-        return next(new AppError("Failed to send email, user not created", 500));
+        console.warn("Failed to send welcome email:", error.message || error);
       }
     }
 
@@ -91,6 +92,36 @@ export const allUsers = async (req, res, next) => {
       .filter()
       .sort()
       .pagination();
+
+    const roleName = String(req.user?.roleDetails?.name || "").toLowerCase();
+    if (roleName === "supervisor") {
+      const supervisor = await User.findByPk(req.user.id, {
+        include: [{ model: Branch, as: "supervisedBranches" }]
+      });
+      const branchIds = supervisor.supervisedBranches?.map(b => b.id) || [];
+      if (supervisor.branchId) {
+        branchIds.push(supervisor.branchId);
+      }
+      apiFeatures.queryOptions.where.branchId = {
+        [Op.in]: branchIds
+      };
+    }
+
+    if (req.query.role) {
+      const targetRole = await Role.findOne({
+        where: {
+          [Op.or]: [
+            { name: req.query.role },
+            { slug: req.query.role }
+          ]
+        }
+      });
+      if (targetRole) {
+        apiFeatures.queryOptions.where.roleId = targetRole.id;
+      } else {
+        apiFeatures.queryOptions.where.roleId = -1;
+      }
+    }
 
     if (String(req.query.includeDeleted || "false") !== "true") {
       apiFeatures.queryOptions.where.isDeleted = false;
@@ -137,9 +168,27 @@ export const oneUser = async (req, res, next) => {
       return next(new AppError("User not found", 404));
     }
 
+    const activeCustody = await Custody.findOne({
+      where: {
+        custodianId: user.id,
+        itemType: "vehicle",
+        returnedAt: null,
+      }
+    });
+
+    let activeVehicle = null;
+    if (activeCustody) {
+      activeVehicle = await Vehicle.findByPk(activeCustody.itemId);
+    }
+
     return res.status(200).json({
       meta: { status: 200, success: true },
-      data: { user },
+      data: {
+        user: {
+          ...user.toJSON(),
+          activeVehicle
+        }
+      },
     });
   } catch (error) {
     return next(error);
@@ -160,7 +209,22 @@ export const updateUser = async (req, res, next) => {
     }
 
     const oldValue = sanitizeUserValue(user);
+    const oldBranchId = user.branchId;
+
     await user.update(buildUserPayload(req.body));
+
+    const newBranchId = user.branchId;
+
+    if (oldBranchId !== newBranchId && newBranchId !== null && newBranchId !== undefined) {
+      const branch = await Branch.findByPk(newBranchId);
+      const branchName = branch ? branch.name : `ID #${newBranchId}`;
+      await notifyUser(user.id, {
+        title: "تغيير الفرع / Branch Update",
+        body: `لقد تم نقل عملك إلى فرع: ${branchName} | You have been transferred to: ${branchName}`,
+        type: "branch_updated",
+        payload: { branchId: newBranchId, branchName }
+      }, { io: req.app.get("io") });
+    }
 
     const safeUser = await User.findByPk(user.id, {
       attributes: USER_SAFE_ATTRIBUTES,

@@ -51,11 +51,10 @@ const seedDemoData = async () => {
   await connectDB();
 
   const roles = {
-    superAdmin: await bySlug("super_admin"),
+    superAdmin: await bySlug("superadmin"),
     admin: await bySlug("admin"),
     supervisor: await bySlug("supervisor"),
-    rep: await bySlug("rep"),
-    delegate: await bySlug("delegate"),
+    representative: await bySlug("representative"),
   };
 
   const organization = await firstOrCreate(
@@ -160,7 +159,7 @@ const seedDemoData = async () => {
       name: "Karim Rep",
       phone: "+201000000004",
       password: DEMO_PASSWORD,
-      roleId: roles.rep?.id,
+      roleId: roles.representative?.id,
       branchId: branchGiza.id,
       status: "active",
       isActive: true,
@@ -176,7 +175,7 @@ const seedDemoData = async () => {
       name: "Youssef Delegate",
       phone: "+201000000005",
       password: DEMO_PASSWORD,
-      roleId: roles.delegate?.id,
+      roleId: roles.representative?.id,
       branchId: branchGiza.id,
       status: "active",
       isActive: true,

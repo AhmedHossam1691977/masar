@@ -20,7 +20,15 @@ export const notifyUser = async (userId, { title, body = null, type = null, payl
     }
   );
 
-  options.io?.to(`user:${userId}`).emit("new_notification", notification);
+  if (options.io) {
+    const room = `user:${userId}`;
+
+    options.io.to(room).emit("new_notification", notification);
+
+    if (options.eventName && options.eventName !== "new_notification") {
+      options.io.to(room).emit(options.eventName, notification);
+    }
+  }
 
   return notification;
 };

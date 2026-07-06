@@ -36,48 +36,86 @@ export const assertChatParticipant = (chat, userId) => {
 };
 
 export const assertSupervisorAssignedToDelegateBranch = async ({ supervisorId, delegateId }) => {
-  const delegate = await User.findByPk(delegateId, {
-    attributes: ["id", "branchId"],
-  });
-
-  if (!delegate) {
-    throw new AppError("Delegate user not found", 404);
-  }
-
-  if (!delegate.branchId) {
-    throw new AppError("Delegate must belong to a branch before creating a supervisor chat", 400);
-  }
-
-  const supervisor = await User.findByPk(supervisorId, {
-    attributes: ["id", "name", "email", "phone", "profileImage"],
+  const user1 = await User.findByPk(supervisorId, {
+    attributes: ["id", "name", "email", "phone", "profileImage", "branchId"],
     include: [{ model: Role, as: "roleDetails", required: false }],
   });
 
-  if (!supervisor) {
-    throw new AppError("Supervisor user not found", 404);
-  }
-
-  const branch = await Branch.findByPk(delegate.branchId, {
-    include: [
-      {
-        model: User,
-        as: "supervisors",
-        required: false,
-        where: { id: supervisorId },
-        through: { attributes: ["relationType"] },
-      },
-    ],
+  const user2 = await User.findByPk(delegateId, {
+    attributes: ["id", "name", "email", "phone", "profileImage", "branchId"],
+    include: [{ model: Role, as: "roleDetails", required: false }],
   });
 
-  if (!branch) {
-    throw new AppError("Branch not found", 404);
+  if (!user1 || !user2) {
+    throw new AppError("One or both users not found", 404);
   }
 
-  if (!branch.supervisors?.length) {
-    throw new AppError("Selected supervisor is not assigned to the delegate's branch", 400);
+  const cleanRole = (name) => String(name || "").toLowerCase().replace(/[\s_-]/g, "");
+  const isSuperAdmin = (role) => {
+    const name = cleanRole(role?.name);
+    return name === "superadmin" || name === "admin";
+  };
+  const isSupervisor = (role) => {
+    return cleanRole(role?.name) === "supervisor";
+  };
+  const isRepresentative = (role) => {
+    const name = cleanRole(role?.name);
+    return name === "representative" || name === "delegate" || name === "rep";
+  };
+
+  const r1 = user1.roleDetails;
+  const r2 = user2.roleDetails;
+
+  const isSA1 = isSuperAdmin(r1);
+  const isSA2 = isSuperAdmin(r2);
+  const isSV1 = isSupervisor(r1);
+  const isSV2 = isSupervisor(r2);
+  const isRP1 = isRepresentative(r1);
+  const isRP2 = isRepresentative(r2);
+
+  const isSAtoSV = (isSA1 && isSV2) || (isSA2 && isSV1);
+  const isSVtoRP = (isSV1 && isRP2) || (isSV2 && isRP1);
+
+  if (!isSAtoSV && !isSVtoRP) {
+    throw new AppError("Chat is only allowed between Super Admin and Supervisor, or between Supervisor and Representative.", 400);
   }
 
-  return { branch, delegate, supervisor };
+  if (isSVtoRP) {
+    const supervisor = isSV1 ? user1 : user2;
+    const representative = isRP1 ? user1 : user2;
+
+    const branchId = representative.branchId;
+    if (!branchId) {
+      throw new AppError("Representative must belong to a branch before starting a chat", 400);
+    }
+
+    const directMatch = supervisor.branchId === branchId;
+    let relationMatch = false;
+
+    if (!directMatch) {
+      const branch = await Branch.findByPk(branchId, {
+        include: [
+          {
+            model: User,
+            as: "supervisors",
+            where: { id: supervisor.id },
+            required: true,
+          },
+        ],
+      });
+      if (branch) {
+        relationMatch = true;
+      }
+    }
+
+    if (!directMatch && !relationMatch) {
+      throw new AppError("Supervisor is not assigned to the representative's branch", 400);
+    }
+
+    return { delegate: representative, supervisor };
+  }
+
+  return { supervisor: isSA1 ? user2 : user1, delegate: isSA1 ? user1 : user2 };
 };
 
 export const createChatMessageRecord = async ({ chatId, senderId, message, attachmentUrl = null }) => {

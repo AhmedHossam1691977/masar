@@ -27,7 +27,7 @@ DelegateLocation.init(
     timestamps: true,
     underscored: true,
     paranoid: false,
-    indexes: [{ fields: ["delegate_id"] }, { fields: ["recorded_at"] }],
+    indexes: [{ fields: ["delegate_id"] }, { fields: ["recorded_at"] }, { fields: ["delegate_id", "recorded_at"] }],
   }
 );
 

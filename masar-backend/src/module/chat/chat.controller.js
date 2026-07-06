@@ -1,5 +1,5 @@
 import { Op } from "sequelize";
-import { Chat, ChatMessage, Message, User } from "../../../database/models/index.js";
+import { Chat, ChatMessage, Message, User, Branch, Role } from "../../../database/models/index.js";
 import { ApiFeatures } from "../../utils/apiFeatures.js";
 import {
   assertChatParticipant,
@@ -261,6 +261,91 @@ export const markDirectMessageRead = async (req, res, next) => {
     return res.status(200).json({
       meta: { status: 200, success: true },
       data: { message: payload.message },
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const getEligibleUsers = async (req, res, next) => {
+  try {
+    const currentUser = await User.findByPk(req.user.id, {
+      include: [{ model: Role, as: "roleDetails" }]
+    });
+
+    if (!currentUser) {
+      return next(new AppError("User not found", 404));
+    }
+
+    const cleanRole = (name) => String(name || "").toLowerCase().replace(/[\s_-]/g, "");
+    const roleName = cleanRole(currentUser.roleDetails?.name);
+    let users = [];
+
+    const io = req.app.get("io");
+    const isUserOnline = (userId) => {
+      if (!io) return false;
+      const room = io.sockets.adapter.rooms.get(`user:${userId}`);
+      return room ? room.size > 0 : false;
+    };
+
+    if (roleName === "superadmin" || roleName === "admin") {
+      const allUsers = await User.findAll({
+        include: [{ model: Role, as: "roleDetails" }],
+        attributes: userPreviewAttributes.concat(["branchId"])
+      });
+      users = allUsers.filter(u => cleanRole(u.roleDetails?.name) === "supervisor");
+    } else if (roleName === "supervisor") {
+      const supervisor = await User.findByPk(req.user.id, {
+        include: [{ model: Branch, as: "supervisedBranches" }]
+      });
+      const branchIds = supervisor.supervisedBranches?.map(b => b.id) || [];
+      if (supervisor.branchId) {
+        branchIds.push(supervisor.branchId);
+      }
+
+      const allUsers = await User.findAll({
+        include: [{ model: Role, as: "roleDetails" }],
+        attributes: userPreviewAttributes.concat(["branchId"])
+      });
+
+      const reps = allUsers.filter(u => {
+        const isRep = cleanRole(u.roleDetails?.name) === "representative";
+        return isRep && branchIds.includes(u.branchId);
+      });
+
+      const admins = allUsers.filter(u => {
+        const rName = cleanRole(u.roleDetails?.name);
+        return rName === "superadmin" || rName === "admin";
+      });
+
+      users = [...reps, ...admins];
+    } else if (roleName === "representative") {
+      const branchId = currentUser.branchId;
+      if (branchId) {
+        const allUsers = await User.findAll({
+          include: [
+            { model: Role, as: "roleDetails" },
+            { model: Branch, as: "supervisedBranches", required: false }
+          ],
+          attributes: userPreviewAttributes.concat(["branchId"])
+        });
+        users = allUsers.filter(u => {
+          const isSv = cleanRole(u.roleDetails?.name) === "supervisor";
+          if (!isSv) return false;
+          return u.branchId === branchId || (u.supervisedBranches && u.supervisedBranches.some(b => b.id === branchId));
+        });
+      }
+    }
+
+    const mappedUsers = users.map(u => {
+      const plain = u.toJSON ? u.toJSON() : { ...u };
+      plain.isOnline = isUserOnline(u.id);
+      return plain;
+    });
+
+    return res.status(200).json({
+      meta: { status: 200, success: true },
+      data: { users: mappedUsers }
     });
   } catch (error) {
     return next(error);

@@ -2389,7 +2389,7 @@ paths:
   /tracking/delegates/{delegateId}/history:
     get:
       summary: View location pings history for a delegate
-      description: Fetches historical GPS log points list. Requires `tracking.view`.
+      description: Fetches historical GPS log points list from DelegateLocation for continuous tracking. For day-map views, send `from` as the selected day's start, `to` as the selected day's end, and `order=asc`. If `from` or `to` is provided and no `limit` is sent, the endpoint can return up to 20000 points for a full day. Requires `tracking.view`.
       tags:
         - Tracking
       parameters:
@@ -2409,6 +2409,19 @@ paths:
             type: string
             format: date-time
         - $ref: '#/components/parameters/LimitQuery'
+        - name: order
+          in: query
+          description: Sort direction by `recordedAt`; use `asc` for drawing a day path.
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+        - name: simplifyTolerance
+          in: query
+          description: Optional Douglas-Peucker tolerance in meters to reduce returned path points before rendering.
+          schema:
+            type: number
+            minimum: 0
       responses:
         "200":
           description: Coordinates log trace array.

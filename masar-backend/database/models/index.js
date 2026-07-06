@@ -24,6 +24,8 @@ import VehicleCheck from "./VehicleCheck.js";
 import VehicleStatusLog from "./VehicleStatusLog.js";
 import VehicleHandover from "./VehicleHandover.js";
 import FuelLog from "./FuelLog.js";
+import DeliveryOrder from "./DeliveryOrder.js";
+import OrderStatusLog from "./OrderStatusLog.js";
 import Notification from "./Notification.js";
 import AuditLog from "./AuditLog.js";
 import ActivityLog from "./ActivityLog.js";
@@ -204,6 +206,11 @@ const applyAssociations = () => {
   VehicleHandover.belongsTo(User, { foreignKey: "handedOverById", as: "handedOverBy" });
   VehicleHandover.belongsTo(User, { foreignKey: "custodianId", as: "custodian" });
 
+  User.hasMany(DeliveryOrder, { foreignKey: "delegateId", as: "deliveryOrders" });
+  DeliveryOrder.belongsTo(User, { foreignKey: "delegateId", as: "delegate" });
+  DeliveryOrder.hasMany(OrderStatusLog, { foreignKey: "orderId", as: "statusLogs" });
+  OrderStatusLog.belongsTo(DeliveryOrder, { foreignKey: "orderId", as: "order" });
+  OrderStatusLog.belongsTo(User, { foreignKey: "userId", as: "user" });
 
   User.hasMany(Notification, { foreignKey: "userId", as: "notifications" });
   Notification.belongsTo(User, { foreignKey: "userId", as: "user" });
@@ -243,6 +250,8 @@ export {
   VehicleStatusLog,
   VehicleHandover,
   FuelLog,
+  DeliveryOrder,
+  OrderStatusLog,
   Notification,
   AuditLog,
   ActivityLog,

@@ -2,11 +2,10 @@ import { Op } from "sequelize";
 import { Permission, Role, RolePermission } from "../models/index.js";
 
 export const DEFAULT_ROLES = [
-  { slug: "super_admin", name: "Super Admin", isSystem: true },
+  { slug: "superadmin", name: "Super Admin", isSystem: true },
   { slug: "admin", name: "Admin", isSystem: true },
   { slug: "supervisor", name: "Supervisor", isSystem: true },
-  { slug: "rep", name: "Rep", isSystem: true },
-  { slug: "delegate", name: "Delegate", isSystem: true },
+  { slug: "representative", name: "Representative", isSystem: true },
 ];
 
 export const DEFAULT_PERMISSIONS = [
@@ -26,6 +25,8 @@ export const DEFAULT_PERMISSIONS = [
   "tasks.assign",
   "tasks.update",
   "tasks.view",
+  "orders.view",
+  "orders.update",
   "chat.send",
   "vehicles.manage",
   "vehicles.track",
@@ -71,11 +72,10 @@ export const seedRolesAndPermissions = async () => {
     roles.push([role]);
   }
 
-  const superAdminRole = roles.find(([role]) => role.slug === "super_admin")?.[0];
+  const superAdminRole = roles.find(([role]) => role.slug === "superadmin")?.[0];
   const adminRole = roles.find(([role]) => role.slug === "admin")?.[0];
   const supervisorRole = roles.find(([role]) => role.slug === "supervisor")?.[0];
-  const repRole = roles.find(([role]) => role.slug === "rep")?.[0];
-  const delegateRole = roles.find(([role]) => role.slug === "delegate")?.[0];
+  const representativeRole = roles.find(([role]) => role.slug === "representative")?.[0];
 
   const permissions = await Promise.all(
     DEFAULT_PERMISSIONS.map(async (key) => {
@@ -162,12 +162,12 @@ export const seedRolesAndPermissions = async () => {
         "tracking.submit",
         "fuel.update",
         "fuel.delete",
+        "orders.view",
         "supervisor_delegates.manage",
       ]),
     ],
-    [supervisorRole?.id, new Set(["assets.view", "assets.manage", "tracking.view", "tracking.submit", "supervisor_delegates.manage"])],
-    [repRole?.id, new Set(["tracking.submit"])],
-    [delegateRole?.id, new Set(["tracking.submit"])],
+    [supervisorRole?.id, new Set(["assets.view", "assets.manage", "tracking.view", "tracking.submit", "orders.view", "supervisor_delegates.manage"])],
+    [representativeRole?.id, new Set(["tracking.submit", "orders.update"])],
   ]);
 
   await Promise.all(

@@ -5,7 +5,7 @@ const nullableString = Joi.string().trim().allow(null, "");
 
 const baseUserBody = {
   name: Joi.string().trim().min(1).max(255),
-  email: Joi.string().trim().email().allow(null, ""),
+  email: Joi.string().trim().email({ tlds: { allow: false } }).allow(null, ""),
   password: Joi.string().min(6).max(255),
   roleId: Joi.number().integer().positive().allow(null),
   branchId: Joi.number().integer().positive().allow(null),
@@ -15,6 +15,7 @@ const baseUserBody = {
   status: Joi.string().valid("active", "inactive", "suspended"),
   isActive: Joi.boolean(),
   isBlocked: Joi.boolean(),
+  forceResetPassword: Joi.boolean(),
 };
 
 export const userIdSchema = {

@@ -11,6 +11,7 @@ import {
   markDirectMessageRead,
   sendChatMessage,
   sendDirectMessage,
+  getEligibleUsers,
 } from "./chat.controller.js";
 import {
   chatIdSchema,
@@ -24,6 +25,7 @@ import {
 
 const router = Router();
 
+router.get("/eligible-users", authenticate, authorize("chat.send"), getEligibleUsers);
 // Judgment call: chat.send is the only seeded chat permission, so it also gates chat discovery and retrieval.
 router.post("/", authenticate, authorize("chat.send"), validationMiddleware.validate(getOrCreateChatSchema), getOrCreateChat);
 router.get("/conversations", authenticate, authorize("chat.send"), conversations);

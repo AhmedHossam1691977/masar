@@ -83,6 +83,9 @@ export const delegateLocationHistoryQuerySchema = {
   query: Joi.object({
     from: Joi.date().iso().allow(null),
     to: Joi.date().iso().allow(null),
-    limit: Joi.number().integer().positive().max(1000).allow(null),
+    limit: Joi.number().integer().positive().max(20000).allow(null),
+    order: Joi.string().valid("asc", "desc").allow(null),
+    sort: Joi.string().valid("asc", "desc").allow(null),
+    simplifyTolerance: Joi.number().min(0).allow(null),
   }),
 };

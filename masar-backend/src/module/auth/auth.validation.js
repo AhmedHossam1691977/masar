@@ -3,7 +3,7 @@ import { createUserSchema } from "../user/user.validation.js";
 
 const identifier = Joi.alternatives()
   .try(
-    Joi.string().trim().email(),
+    Joi.string().trim().email({ tlds: { allow: false } }),
     Joi.string().trim().pattern(/^[0-9+\-\s()]{6,30}$/)
   )
   .required();
